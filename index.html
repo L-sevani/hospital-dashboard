@@ -2717,7 +2717,7 @@ const FQ_COLORS=['#006657','#2563eb','#d97706','#7c3aed','#dc2626','#0891b2','#b
 function fqMode(m){
   FQ.mode=m;
   if(m==='per') FQ.yrs=null;
-  if(m==='hosp'&&!FQ.hs) FQ.hs=Object.keys(RAW._derivedByHospital||{});
+  if(m==='hosp'&&!FQ.hs) FQ.hs=Object.keys(RAW._derivedByHospital||{}).filter(k=>k!=='OOAD TLAXCALA');
   renderFreq();
 }
 function fqToggle(kind,v,on){
@@ -2765,7 +2765,7 @@ function _fqDataServicios(hd,key,spec,sel){
 }
 function _fqPeriodSpec(){ return p1==='TODOS'?'TODOS':p1==='__main_multi__'?(mainPeriodSet||[]):p1; }
 function _fqHospKeys(){
-  const ks=Object.keys(RAW._derivedByHospital||{});
+  const ks=Object.keys(RAW._derivedByHospital||{}).filter(k=>k!=='OOAD TLAXCALA');
   return [...HOSPITALES_ORDEN.filter(h=>ks.includes(h)),...ks.filter(h=>!HOSPITALES_ORDEN.includes(h))];
 }
 function freqCmpBarHTML(){
@@ -2916,6 +2916,7 @@ const HOSPITALES_NOMBRES = {
   'HGZ 1 TLAXCALA':        'HGZ No. 1 · Tlaxcala',
   'HGZMF 2 APIZACO':       'HGZMF No. 2 · Apizaco',
   'HGSMF 8 TLAXCALA':      'HGSMF No. 8 · Tlaxcala',
+  'OOAD TLAXCALA':         'OOAD Tlaxcala · 3 hospitales',
   'AMBULATORIOS TLAXCALA': 'Ambulatorios · NO IAAS',
   'DELEGACION TLAXCALA':   'Ambulatorios · NO IAAS',
   'AMBULATORIOS':          'Ambulatorios · NO IAAS',
@@ -2928,6 +2929,7 @@ function getHospitalDisplayName(h){
     'HGZ 1 TLAXCALA':        '🏥 HGZ No. 1 · Tlaxcala',
     'HGZMF 2 APIZACO':       '🏥 HGZMF No. 2 · Apizaco',
     'HGSMF 8 TLAXCALA':      '🏥 HGSMF No. 8 · Tlaxcala',
+    'OOAD TLAXCALA':         '🏛️ OOAD Tlaxcala · 3 hospitales',
     'AMBULATORIOS TLAXCALA': '📋 Ambulatorios · NO IAAS',
     'DELEGACION TLAXCALA':   '📋 Ambulatorios · NO IAAS',
     'AMBULATORIOS':          '📋 Ambulatorios · NO IAAS',
@@ -3272,7 +3274,7 @@ function getSRIObjFromRaw(raw,key){
 }
 function buildAdvHospitalSelector(){
   const box=document.getElementById('adv-hosp-select'); if(!box) return;
-  const hs=(RAW.hospitales&&RAW.hospitales.length)?RAW.hospitales:[activeHospital];
+  const hs=((RAW.hospitales&&RAW.hospitales.length)?RAW.hospitales:[activeHospital]).filter(h=>h!=='OOAD TLAXCALA');
   const prev=[...box.querySelectorAll('input:checked')].map(i=>i.value);
   box.innerHTML='<span style="font-size:.72rem;color:#64748b;font-weight:700;text-transform:uppercase;">Hospitales:</span>';
   hs.forEach(h=>{
@@ -11725,10 +11727,10 @@ if (window.__sakuraWanted) window.sakuraStart();
   }
   function hospitals(){
     const d=(typeof RAW!=='undefined'&&RAW&&RAW.data)||{};
-    const ks=Object.keys(d);
+    const ks=Object.keys(d).filter(k=>k!=='OOAD TLAXCALA');
     ((RAW&&RAW.hospitales)||[]).forEach(h=>{
       const k=(['DELEGACION TLAXCALA','AMBULATORIOS'].includes(h))?'AMBULATORIOS TLAXCALA':h;
-      if(!ks.includes(k)) ks.push(k);
+      if(k!=='OOAD TLAXCALA'&&!ks.includes(k)) ks.push(k);
     });
     return ks;
   }
