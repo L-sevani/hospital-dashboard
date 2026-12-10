@@ -5924,7 +5924,7 @@ function _proaPanelHtml(){
   return `<div id="proa-panel" style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:14px;padding:16px 18px;margin-top:14px;margin-bottom:14px;color:#000;">
     <div style="font-size:.95rem;font-weight:800;color:#14532d;">PROA-08 · Consumo mensual de antimicrobianos</div>
     <div style="font-size:.74rem;color:#334155;line-height:1.55;margin:4px 0 10px;">Aquí ves cuánto antimicrobiano se consumió <b>cada mes</b>, para todo el hospital o para una o varias especialidades (por ejemplo Pediatría), separado por <b>grupo AWaRe</b>, por <b>grupo farmacológico</b> o por <b>antibiótico</b>. Obedece el hospital, la Vía, el tipo de Receta y el AWaRe que elegiste arriba; los meses son los que elegiste arriba; con los filtros de este recuadro eliges especialidad, forma de verlo y unidad.</div>
-    <div style="display:flex;flex-direction:column;gap:8px;">${verPor}${unidad}${_proaEsp.length?`<div style="font-size:.7rem;color:#154f39;font-weight:700;">Especialidad: ${selTxt}</div>`:''}</div>
+    <div style="display:flex;flex-direction:column;gap:8px;">${_proaEsp.length?`<div style="font-size:.7rem;color:#154f39;font-weight:700;">Especialidad: ${selTxt}</div>`:''}</div>
     <div style="font-size:.66rem;color:#475569;margin-top:8px;">Mostrando: <b>${hospTxt}</b> · <b>${selTxt}</b> · Meses: <b>${meses.map(m=>mesNombre(m,true)).join(', ')}</b> · Vía: <b>${viaTxt}</b> · Receta: <b>${tipoTxt}</b> · AWaRe: <b>${awTxt}</b></div>
     ${fuentes}
     ${conDato.length?kpis:'<div style="padding:16px;color:#64748b;font-size:.78rem;">Sin datos para esta selección en los meses elegidos.</div>'}
