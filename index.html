@@ -5677,6 +5677,60 @@ function _proaEspDdHtml(suf){
         ${claves.map(k=>`<label style="display:flex;gap:8px;align-items:center;padding:5px 8px;font-size:.74rem;color:#000;cursor:pointer;border-radius:6px;"><input type="checkbox" ${sel.includes(k)?'checked':''} onchange="proaToggleEsp('${k.replace(/'/g,"\\'")}','${id}')"> ${opc[k].nombre}</label>`).join('')}
       </div></details>`;
 }
+
+// ── Barra de filtros PROA-08 (arriba de todos los demás filtros) ──
+// «Especialidad» filtra TODA la pestaña DDD/100 camas; «Ver por» y «Unidad» controlan el recuadro PROA-08.
+function _proaBarraHtml(){
+  const opc=_proaEspOpciones(); const claves=Object.keys(opc);
+  const chip=(act,onc,label)=>`<button onclick="${onc}" style="padding:5px 12px;border-radius:8px;font-size:.72rem;font-weight:700;cursor:pointer;border:1.5px solid #154f39;background:${act?'#154f39':'#fff'};color:${act?'#fff':'#154f39'};">${label}</button>`;
+  const lbl=x=>`<span style="font-size:.68rem;color:#475569;font-weight:700;">${x}</span>`;
+  _proaEsp=_proaEsp.filter(k=>opc[k]);
+  return `<div id="proa-filtros" style="margin-top:14px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:12px;padding:10px 14px;">
+    <div style="font-size:.74rem;font-weight:800;color:#154f39;margin-bottom:8px;">PROA-08 · Filtros</div>
+    <div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;">
+      ${claves.length?`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;" title="Filtra toda la pestaña: tarjetas, AWaRe, antibióticos, grupos, tendencias y tablas">${lbl('Especialidad:')}${_proaEspDdHtml('top')}</div>`:''}
+      <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">${lbl('Ver por:')}${chip(_proaDim==='aware',"proaSet('dim','aware')",'Grupo AWaRe')}${chip(_proaDim==='grupo',"proaSet('dim','grupo')",'Grupo farmacológico')}${chip(_proaDim==='abx',"proaSet('dim','abx')",'Antibiótico')}</div>
+      <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">${lbl('Unidad:')}${chip(_proaUnidad==='dp1000',"proaSet('unidad','dp1000')",'Por 1,000 días-paciente')}${chip(_proaUnidad==='camas100',"proaSet('unidad','camas100')",'Por 100 camas')}</div>
+    </div>
+    ${_proaEsp.length?`<div style="font-size:.64rem;color:#475569;margin-top:6px;">La especialidad elegida filtra toda esta pestaña (lo que esa especialidad recetó, con días-paciente y camas de sus servicios). «Ver por» y «Unidad» aplican al recuadro PROA-08.</div>`:''}
+  </div>`;
+}
+// Capa de especialidad: todo el cálculo de la pestaña pasa por consumoParaHospitalV2(hospital, mes, 'mensual');
+// si hay especialidad elegida (y solo mientras se dibuja la pestaña DDD) se reemplaza el resultado por el de esa especialidad.
+let _espOn=false, _espGuard=0;
+function _espMesHosp(h,mes,r){
+  const claves=_proaEsp;
+  const vacio=Object.assign({},r,{camas:0,dias_paciente:0,ocupacion:null,servicios:{},ddd_total:0,ddd_100_camas:null,por_aware:{},por_aware_pct:{},top_antibioticos:[],antibioticos_sin_calibrar:[]});
+  const uni=ESPECIALIDAD_DATA&&ESPECIALIDAD_DATA.periodos&&ESPECIALIDAD_DATA.periodos[mes]
+    ? Object.values(ESPECIALIDAD_DATA.periodos[mes].por_unidad||{}).find(u=>u.hospital_id===h) : null;
+  if(!uni||!r.top_antibioticos) return vacio;
+  const info={}; r.top_antibioticos.forEach(x=>{ if(x.piezas>0) info[x.antibiotico]=x; });
+  const nombres=Object.keys(info), sv=_serviciosPorClave(r.servicios);
+  const acc={}, usadas=new Set(); let dp=0,camas=0,ddd=0;
+  (uni.especialidades||[]).forEach(e=>{
+    const k=_claveEspCatalogo(e.especialidad); if(!claves.includes(k)) return;
+    usadas.add(k);
+    Object.entries(e.por_antibiotico||{}).forEach(([nab,pz])=>{
+      const m=matchConsumoName(nab,nombres); if(!m) return; const x=info[m];
+      if(!acc[m]) acc[m]={antibiotico:m,ddd:0,aware:x.aware,piezas:0,costo:0,piezasConPrecio:0,presentaciones:{}};
+      const dd=pz*x.ddd/x.piezas; acc[m].ddd+=dd; acc[m].piezas+=pz; ddd+=dd;
+      if(x.piezasConPrecio>0){ acc[m].costo+=pz*(x.costo/x.piezasConPrecio); acc[m].piezasConPrecio+=pz; }
+    });
+  });
+  usadas.forEach(k=>{ if(sv[k]){ dp+=sv[k].dias_paciente||0; camas+=sv[k].camas||0; } });
+  const servicios={}; Object.entries(r.servicios||{}).forEach(([n,v])=>{ if(usadas.has(_claveServicioParteII(n))) servicios[n]=v; });
+  const por_aware={}; Object.values(acc).forEach(a=>{ por_aware[a.aware]=(por_aware[a.aware]||0)+a.ddd; });
+  const por_aware_pct={}; Object.entries(por_aware).forEach(([k,v])=>{ por_aware_pct[k]=ddd?Math.round(v/ddd*1000)/10:0; });
+  return Object.assign({},r,{camas,dias_paciente:dp,ocupacion:null,servicios,ddd_total:Math.round(ddd*100)/100,
+    ddd_100_camas:camas?Math.round(ddd/camas*100*100)/100:null,por_aware,por_aware_pct,
+    top_antibioticos:Object.values(acc).sort((a,b)=>b.ddd-a.ddd),antibioticos_sin_calibrar:[]});
+}
+const _consumoParaHospitalV2Raw=consumoParaHospitalV2;
+consumoParaHospitalV2=function(hosp,periodo,modo){
+  const r=_consumoParaHospitalV2Raw.apply(this,arguments);
+  if(!_espOn||!_proaEsp.length||_espGuard||hosp==='DELEGACIONAL'||modo==='acumulado'||!r||!r.consumo_cargado) return r;
+  _espGuard++; try{ return _espMesHosp(hosp,periodo,r); }finally{ _espGuard--; }
+};
 function _proaHids(){ return _consumoHospital==='DELEGACIONAL'?consumoHospIdsV2():(_consumoHospital?[_consumoHospital]:[]); }
 function _proaTodosMeses(){
   const s=new Set();
@@ -5873,7 +5927,7 @@ function _proaPanelHtml(){
   return `<div id="proa-panel" style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:14px;padding:16px 18px;margin-top:14px;margin-bottom:14px;color:#000;">
     <div style="font-size:.95rem;font-weight:800;color:#14532d;">PROA-08 · Consumo mensual de antimicrobianos</div>
     <div style="font-size:.74rem;color:#334155;line-height:1.55;margin:4px 0 10px;">Aquí ves cuánto antimicrobiano se consumió <b>cada mes</b>, para todo el hospital o para una o varias especialidades (por ejemplo Pediatría), separado por <b>grupo AWaRe</b>, por <b>grupo farmacológico</b> o por <b>antibiótico</b>. Obedece el hospital, la Vía, el tipo de Receta y el AWaRe que elegiste arriba; los meses son los que elegiste arriba; con los filtros de este recuadro eliges especialidad, forma de verlo y unidad.</div>
-    <div style="display:flex;flex-direction:column;gap:8px;">${espChips}${verPor}${unidad}</div>
+    ${_proaEsp.length?`<div style="font-size:.7rem;color:#154f39;font-weight:700;">Especialidad: ${selTxt}</div>`:''}
     <div style="font-size:.66rem;color:#475569;margin-top:8px;">Mostrando: <b>${hospTxt}</b> · <b>${selTxt}</b> · Meses: <b>${meses.map(m=>mesNombre(m,true)).join(', ')}</b> · Vía: <b>${viaTxt}</b> · Receta: <b>${tipoTxt}</b> · AWaRe: <b>${awTxt}</b></div>
     ${fuentes}
     ${conDato.length?kpis:'<div style="padding:16px;color:#64748b;font-size:.78rem;">Sin datos para esta selección en los meses elegidos.</div>'}
@@ -5890,7 +5944,7 @@ function _proaPrepend(){
   else{ const intro=inner.querySelector(':scope > details[data-intro]'); if(intro) intro.insertAdjacentElement('afterend',p); else inner.insertBefore(p,inner.firstChild); }
 }
 
-function renderConsumoDDD(){ const _r=renderConsumoDDDBase.apply(this,arguments); _consumoIntroPrepend('ddd'); try{ _proaPrepend(); }catch(e){ console.warn('PROA-08',e); } _consumoOrdenInit('ddd'); return _r; }
+function renderConsumoDDD(){ _espOn=true; let _r; try{ _r=renderConsumoDDDBase.apply(this,arguments); }finally{ _espOn=false; } _consumoIntroPrepend('ddd'); try{ _proaPrepend(); }catch(e){ console.warn('PROA-08',e); } _consumoOrdenInit('ddd'); return _r; }
 function renderConsumoDDDBase(){
   const inner=document.getElementById('consumo-inner');
   if(!inner) return;
@@ -6033,11 +6087,7 @@ function renderConsumoDDDBase(){
   const fmtMoney=v=>'$'+Math.round(v).toLocaleString('es-MX');
   const fmtPrecio=v=>'$'+v.toLocaleString('es-MX',{minimumFractionDigits:2,maximumFractionDigits:2});
   const fmtM=v=>metrica==='costo'?fmtMoney(v):(metrica==='piezas'?Math.round(v).toLocaleString('es-MX'):v.toLocaleString('es-MX',{maximumFractionDigits:1}));
-  const _topEsp=_proaEsp.length?(_proaTopEsp(msC)||[]):null;      // si hay especialidad elegida en PROA-08, estas dos secciones se calculan solo con lo que ella recetó
-  const _topBase=_topEsp||d.top_antibioticos;
-  const _espNotaTxt=_topEsp?`<div style="font-size:.68rem;color:#92400e;background:#fef3c7;border-radius:8px;padding:5px 10px;margin-bottom:8px;line-height:1.5;">Solo lo recetado por: <b>${_proaEsp.map(k=>(_proaEspOpciones()[k]||{}).nombre||k).join(' + ')}</b>. Es una estimación: piezas que recetó esa especialidad × factor DDD÷pieza del hospital. La misma especialidad se aplica también en el recuadro PROA-08.</div>`:'';
-  const _espSel=suf=>{ const h=_proaEspDdHtml(suf); return h?`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;"><span style="font-size:.68rem;color:#475569;font-weight:700;">Especialidad:</span>${h}</div>`:''; };
-  const _espNotaTop=_espSel('top')+_espNotaTxt, _espNotaGrp=_espSel('grp')+_espNotaTxt;
+  const _topBase=d.top_antibioticos;   // ya viene filtrado por especialidad (capa _espAplicarMes) cuando hay una elegida arriba
   const topFull=_topBase.filter(a=>!activeFilt||activeFilt.has(a.aware)).slice().sort((a,b)=>valM(b)-valM(a));
   const top=topFull.slice(0,10);
   const maxDdd=Math.max(...top.map(valM),1);
@@ -6468,6 +6518,7 @@ function renderConsumoDDDBase(){
   }
 
   inner.innerHTML=`
+    ${_proaBarraHtml()}
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding-top:14px;">
       <div style="display:flex;gap:8px;flex-wrap:wrap;">${hospTabs}</div>
     </div>
@@ -6481,7 +6532,7 @@ function renderConsumoDDDBase(){
     ${!mesActualCargado?`<div style="font-size:.7rem;color:#92400e;font-weight:700;padding-top:6px;">○ ${etq}: aún no se ha cargado consumo de este mes — solo se muestran camas y días paciente de PARTE II.</div>`:''}
     ${mesActualPreliminar?`<div style="font-size:.7rem;color:#d97706;font-weight:700;padding-top:6px;">~ ${msC.filter(p=>periodosMap[p].estatus_periodo==='Abierto').map(p=>mesNombre(p)).join(', ')}: mes con estatus "Abierto" en PARTE II — dato PRELIMINAR, puede cambiar cuando IMSS lo cierre oficialmente.</div>`:''}
     <div style="padding-top:14px;">${resumenHtml}</div>
-    <div style="padding-top:14px;font-size:.74rem;font-weight:800;color:#154f39;">📍 ${uniNom} · ${etq}${_consumoAwareFilter?' · AWaRe: '+_awareFiltroTxt():''}</div>
+    <div style="padding-top:14px;font-size:.74rem;font-weight:800;color:#154f39;">📍 ${uniNom} · ${etq}${_proaEsp.length?' · Especialidad: '+_proaEsp.map(k=>(_proaEspOpciones()[k]||{}).nombre||k).join(' + '):''}${_consumoAwareFilter?' · AWaRe: '+_awareFiltroTxt():''}</div>
     <div style="display:flex;gap:12px;flex-wrap:wrap;padding-top:6px;">${kpiHtml}</div>
     ${ooadHtml?`<div style="padding-top:14px;">${ooadHtml}</div>`:''}
 
@@ -6492,7 +6543,7 @@ function renderConsumoDDDBase(){
           <div style="font-size:.85rem;font-weight:800;color:#1e293b;">💊 Antimicrobianos con mayor consumo (${topTituloMetrica})${ctx()}</div>
           <div style="display:flex;">${metBtn('ddd','ΣDDD')}${metBtn('costo','💰 Costo')}${metBtn('piezas','📦 Piezas')}</div>
         </div>
-        ${_espNotaTop}<div style="display:flex;flex-direction:column;gap:8px;">${barsHtml}${otrosHtml}</div>
+        <div style="display:flex;flex-direction:column;gap:8px;">${barsHtml}${otrosHtml}</div>
         ${topNotas}
       </div>
       <div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:16px 18px;">
@@ -6508,7 +6559,7 @@ function renderConsumoDDDBase(){
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start;padding-top:14px;">
       <div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:16px 18px;">
         <div style="font-size:.85rem;font-weight:800;color:#1e293b;margin-bottom:12px;">🧪 Consumo por grupo farmacológico${ctx()}</div>
-        ${_espNotaGrp}<div style="display:flex;flex-direction:column;gap:8px;">${gruposHtml}</div>
+        <div style="display:flex;flex-direction:column;gap:8px;">${gruposHtml}</div>
       </div>
       <div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:16px 18px;">
         <div style="font-size:.85rem;font-weight:800;color:#1e293b;margin-bottom:4px;">⚠️ Antibióticos de mayor riesgo${ctx(uniNom,'todo el período')}</div>
