@@ -6514,8 +6514,10 @@ function renderConsumoDDDBase(){
     </div>`;
   }
 
+  window._ddCache={d,msC,etq,uniNom,periodosMap,periodosConConsumo};
   inner.innerHTML=`
     ${_proaBarraHtml()}
+    ${_ddExportBarHtml()}
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding-top:14px;">
       <div style="display:flex;gap:8px;flex-wrap:wrap;">${hospTabs}</div>
     </div>
@@ -8259,6 +8261,209 @@ function downloadAwareExcel(){
   a.click(); URL.revokeObjectURL(a.href);
 }
 
+
+// ══════════════════════════════════════════════════════════════════════
+//  Descarga de la pestaña «DDD / 100 camas» en Excel (.xlsx) y Word (.docx)
+//  Sin librerías externas: se arma el archivo (zip) aquí mismo.
+//  Solo incluye lo que responde a los filtros (hospital, meses, vía, receta, AWaRe, especialidad).
+// ══════════════════════════════════════════════════════════════════════
+function _ddExportBarHtml(){
+  const b=(t,k)=>`<button onclick="ddDescargar('${k}')" style="padding:6px 14px;border-radius:8px;font-size:.74rem;font-weight:700;cursor:pointer;border:1.5px solid #154f39;background:#fff;color:#154f39;">${t}</button>`;
+  return `<div id="dd-export-bar" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;"><span style="font-size:.68rem;color:#475569;font-weight:700;">Descargar esta pestaña con los filtros aplicados:</span>${b('Excel (.xlsx)','xlsx')}${b('Word (.docx)','docx')}</div>`;
+}
+const _ZIP_CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
+function _zipCrc(u8){let c=0xFFFFFFFF;for(let i=0;i<u8.length;i++)c=_ZIP_CRC[(c^u8[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
+function _zipArmar(archivos){            // archivos: [{n:'ruta', d:'texto'}]  (sin compresión)
+  const enc=new TextEncoder(); const partes=[]; const central=[]; let off=0;
+  const u16=v=>[v&255,(v>>8)&255], u32=v=>[v&255,(v>>8)&255,(v>>16)&255,(v>>>24)&255];
+  archivos.forEach(a=>{
+    const nom=enc.encode(a.n), dat=enc.encode(a.d), crc=_zipCrc(dat);
+    const loc=new Uint8Array([0x50,0x4b,3,4,...u16(20),...u16(0x0800),...u16(0),...u16(0),...u16(0x21),...u32(crc),...u32(dat.length),...u32(dat.length),...u16(nom.length),...u16(0)]);
+    partes.push(loc,nom,dat);
+    central.push(new Uint8Array([0x50,0x4b,1,2,...u16(20),...u16(20),...u16(0x0800),...u16(0),...u16(0),...u16(0x21),...u32(crc),...u32(dat.length),...u32(dat.length),...u16(nom.length),...u16(0),...u16(0),...u16(0),...u16(0),...u32(0),...u32(off)]),nom);
+    off+=loc.length+nom.length+dat.length;
+  });
+  let csz=0; central.forEach(x=>csz+=x.length);
+  const fin=new Uint8Array([0x50,0x4b,5,6,...u16(0),...u16(0),...u16(archivos.length),...u16(archivos.length),...u32(csz),...u32(off),...u16(0)]);
+  return new Blob([...partes,...central,fin],{type:'application/zip'});
+}
+const _xe=s=>String(s==null?'':s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+function _ddSinEmoji(s){ return String(s||'').replace(/[\u{1F000}-\u{1FFFF}\u{2600}-\u{27BF}️‍]/gu,'').replace(/\s+/g,' ').trim(); }
+function _ddFmt(v,f){
+  if(v==null||v==='') return '';
+  if(typeof v==='string') return v;
+  const o=(d)=>v.toLocaleString('es-MX',{minimumFractionDigits:d,maximumFractionDigits:d});
+  return f==='n1'?o(1):f==='n2'?o(2):f==='n0'?o(0):f==='$'?'$'+o(0):f==='%'?o(1)+'%':String(v);
+}
+
+// ── Modelo de datos (lo mismo que se ve en pantalla, ya con los filtros) ──
+function _ddModelo(){
+  const c=window._ddCache; if(!c||!c.d) return null;
+  const d=c.d, msC=c.msC||[];
+  const hosp=_ddSinEmoji(c.uniNom);
+  const espNom=_proaEsp.length?_proaEsp.map(k=>(_proaEspOpciones()[k]||{}).nombre||k).join(' + '):'Todo el hospital';
+  const awTxt=_consumoAwareFilter?_awareFiltroTxt():'Todos (Access, Watch, Reserve)';
+  const filtros=[['Unidad',hosp],['Meses',c.etq],['Vía de administración',_viaTextoFiltro()],['Tipo de receta',_tipoTextoFiltro()],['Clasificación AWaRe',awTxt],['Especialidad',espNom]];
+  const sec=[]; const pctAcc=d.por_aware_pct.Access||0;
+  // 1) Indicadores
+  const d100=_ddd100CamasFiltrado(d), dTot=_dddFiltrado(d);
+  const kfilas=[['DDD / 100 camas',d100],['ΣDDD total',dTot],['Días paciente',d.dias_paciente],['Camas censables (promedio)',d.camas],['% Access (meta OMS ≥ 70%)',pctAcc]];
+  if(d.ocupacion!=null) kfilas.push(['Ocupación hospitalaria',d.ocupacion]);
+  sec.push({id:'Indicadores',t:'Indicadores clave',nota:'DDD = Dosis Diaria Definida (OMS, sistema ATC/DDD). DDD/100 camas = ΣDDD ÷ camas × 100 (con varios meses, promedio mensual).',
+    cols:[{h:'Indicador',f:'t'},{h:'Valor',f:'n1'}],filas:kfilas.map(r=>[r[0],r[1]]),fmtFila:r=>r[0].startsWith('Días')||r[0].startsWith('ΣDDD')?'n0':(r[0].startsWith('%')||r[0].startsWith('Ocup')?'%':'n1')});
+  // 2) AWaRe
+  const aw=Object.keys(d.por_aware).filter(k=>_awareOk(k)&&d.por_aware[k]>0).sort((a,b)=>d.por_aware[b]-d.por_aware[a]);
+  const awTot=aw.reduce((s,k)=>s+d.por_aware[k],0);
+  sec.push({id:'AWaRe',t:'Clasificación AWaRe del consumo',nota:'Reparto del ΣDDD según la clasificación AWaRe de la OMS.',cols:[{h:'Grupo AWaRe',f:'t'},{h:'ΣDDD',f:'n1'},{h:'% del consumo',f:'%'}],
+    filas:aw.map(k=>[k,d.por_aware[k],awTot?d.por_aware[k]/awTot*100:0]).concat(aw.length?[['Total',awTot,100]]:[])});
+  // 3) Antimicrobianos
+  const top=(d.top_antibioticos||[]).filter(a=>_awareOk(a.aware)).slice().sort((a,b)=>b.ddd-a.ddd);
+  const tTot=top.reduce((s,a)=>s+a.ddd,0);
+  sec.push({id:'Antimicrobianos',t:'Antimicrobianos con mayor consumo',nota:'Ordenados por ΣDDD. Costo = piezas × precio unitario (Plantilla de Recetas), solo donde hay precio.',
+    cols:[{h:'#',f:'n0'},{h:'Antimicrobiano',f:'t'},{h:'AWaRe',f:'t'},{h:'ΣDDD',f:'n1'},{h:'% del ΣDDD',f:'%'},{h:'Piezas',f:'n0'},{h:'Costo ($)',f:'$'}],
+    filas:top.map((a,i)=>[i+1,a.antibiotico,a.aware,a.ddd,tTot?a.ddd/tTot*100:0,a.piezas||0,a.piezasConPrecio>0?a.costo:null])});
+  // 4) Grupos
+  const gm={}; top.forEach(a=>{ const g=grupoFarmacologico(a.antibiotico); if(!gm[g]) gm[g]={ddd:0,it:[]}; gm[g].ddd+=a.ddd; gm[g].it.push(a.antibiotico); });
+  const gs=Object.entries(gm).sort((a,b)=>b[1].ddd-a[1].ddd); const gT=gs.reduce((s,[,v])=>s+v.ddd,0);
+  sec.push({id:'Grupos',t:'Consumo por grupo farmacológico',nota:'Grupos armados por nombre del medicamento (no es una clasificación ATC oficial).',cols:[{h:'Grupo farmacológico',f:'t'},{h:'ΣDDD',f:'n1'},{h:'% del ΣDDD',f:'%'},{h:'Antimicrobianos incluidos',f:'t'}],
+    filas:gs.map(([g,v])=>[g,v.ddd,gT?v.ddd/gT*100:0,v.it.join(', ')])});
+  // 5) Tendencia mensual
+  const pm=c.periodosMap||{}, pcc=c.periodosConConsumo||[];
+  sec.push({id:'Tendencia mensual',t:'Tendencia mensual',nota:'Todos los meses con consumo cargado. «Elegido» indica si el mes está dentro de la selección de arriba.',
+    cols:[{h:'Mes',f:'t'},{h:'Elegido',f:'t'},{h:'ΣDDD',f:'n1'},{h:'DDD / 100 camas',f:'n1'},{h:'DDD / 100 días paciente',f:'n1'},{h:'Días paciente',f:'n0'},{h:'Camas',f:'n1'}],
+    filas:pcc.map(p=>{const x=pm[p]||{}; const dd=_dddFiltrado(x); return [mesNombre(p),msC.includes(p)?'Sí':'No',dd,_ddd100CamasFiltrado(x),x.dias_paciente?dd/x.dias_paciente*100:null,x.dias_paciente||null,x.camas||null];})});
+  // 6) Hospitales + 7) Servicios (con la capa de especialidad activa)
+  _espOn=true;
+  try{
+    const hs=consumoHospIdsV2().map(h=>{ const x=consumoMesesV2(h,msC); if(!x||!x.consumo_cargado) return null; const dd=_dddFiltrado(x); const p=x.por_aware_pct||{};
+      return [_ddSinEmoji(getHospitalDisplayName(h)),dd,x.dias_paciente?dd/x.dias_paciente*100:null,_ddd100CamasFiltrado(x),p.Access||0,p.Watch||0,p.Reserve||0]; }).filter(Boolean).sort((a,b)=>(b[2]||0)-(a[2]||0));
+    sec.push({id:'Hospitales',t:'Comparativo entre hospitales',nota:'Mismos meses, vía, receta y especialidad. Composición AWaRe en % del ΣDDD de cada hospital.',
+      cols:[{h:'Hospital',f:'t'},{h:'ΣDDD',f:'n1'},{h:'DDD / 100 días paciente',f:'n1'},{h:'DDD / 100 camas',f:'n1'},{h:'% Access',f:'%'},{h:'% Watch',f:'%'},{h:'% Reserve',f:'%'}],filas:hs});
+    if(d.servicios&&Object.keys(d.servicios).length){
+      const dS=_dddEstimadoPorServicio(_consumoHospital,msC.length?msC:[_consumoPeriodo]);
+      const fs=Object.entries(d.servicios).sort((a,b)=>(b[1].dias_paciente||0)-(a[1].dias_paciente||0)).map(([s,i])=>{ const e=dS[_claveServicioParteII(s)]; const ok=e&&e.dias>0;
+        return [s,i.camas!=null?i.camas:null,i.dias_paciente!=null?i.dias_paciente:null,i.ocupacion!=null?i.ocupacion:null,ok?e.ddd:null,ok?e.ddd/e.dias*100:null]; });
+      sec.push({id:'Servicios',t:'Consumo por servicio',nota:'Camas, días paciente y ocupación de PARTE II. Las columnas DDD son una estimación derivada (piezas de Recetas × factor DDD÷pieza), no un dato oficial; vacío = sin dato.',
+        cols:[{h:'Especialidad',f:'t'},{h:'Camas',f:'n1'},{h:'Días paciente',f:'n0'},{h:'Ocupación',f:'%'},{h:'DDD est.',f:'n1'},{h:'DDD / 100 d.p. est.',f:'n1'}],filas:fs});
+    }
+  }finally{ _espOn=false; }
+  // 8) PROA-08 (tal como está en pantalla: «Ver por» y «Unidad» del recuadro)
+  try{
+    const todos=_proaTodosMeses(); const meses=todos.length?_proaMesesRango(todos):[];
+    const filasM=meses.map(m=>({m,t:_proaMes(m,_proaEsp)})).filter(f=>f.t);
+    if(filasM.length){
+      const dim=_proaDim, dimTxt={aware:'grupo AWaRe',grupo:'grupo farmacológico',abx:'antibiótico'}[dim];
+      const uTxt=_proaUnidad==='dp1000'?'DDD por 1,000 días-paciente':'DDD por 100 camas';
+      const ser={}; filasM.forEach(f=>Object.entries(_proaSeries(f.t,dim)).forEach(([k,v])=>{ (ser[k]=ser[k]||{})[f.m]=v; }));
+      const claves=Object.keys(ser).sort((a,b)=>Object.values(ser[b]).reduce((s,v)=>s+v,0)-Object.values(ser[a]).reduce((s,v)=>s+v,0));
+      const cols=[{h:dim==='abx'?'Antibiótico':(dim==='aware'?'Grupo AWaRe':'Grupo farmacológico'),f:'t'}].concat(filasM.map(f=>({h:mesNombre(f.m),f:'n1'})),[{h:'Total',f:'n1'}]);
+      const filas=claves.map(k=>{ const vs=filasM.map(f=>ser[k][f.m]||0); return [k,...vs,vs.reduce((s,v)=>s+v,0)]; });
+      const tm=filasM.map(f=>Object.values(f.t.ab).reduce((s,v)=>s+v.ddd,0));
+      filas.push(['Total ΣDDD',...tm,tm.reduce((s,v)=>s+v,0)]);
+      sec.push({id:'PROA-08 DDD',t:'PROA-08 · Consumo mensual por '+dimTxt,nota:'ΣDDD por mes. Meses y filtros: los de la pestaña.',cols,filas});
+      const dpT=filasM.reduce((s,f)=>s+f.t.dp,0), cT=filasM.reduce((s,f)=>s+f.t.camas,0);
+      const val=(ddd,t)=>_proaVal(ddd,t);
+      const f2=filasM.map((f,i)=>{ const a=_proaSeries(f.t,'aware'); const s=_proaSum(a); return [mesNombre(f.m),s,f.t.dp,f.t.camas,val(s,f.t),s?(a.Access||0)/s*100:null]; });
+      const sAll=tm.reduce((s,v)=>s+v,0), aAll={}; filasM.forEach(f=>Object.entries(_proaSeries(f.t,'aware')).forEach(([k,v])=>aAll[k]=(aAll[k]||0)+v));
+      f2.push(['Rango completo',sAll,dpT,cT,val(sAll,{dp:dpT,camas:cT}),sAll?(aAll.Access||0)/sAll*100:null]);
+      sec.push({id:'PROA-08 Indicador',t:'PROA-08 · '+uTxt,nota:'Meta OMS: ≥ 70% de Access. Días-paciente y camas de PARTE II ('+(_proaEsp.length?'de las especialidades elegidas':'del hospital')+').',
+        cols:[{h:'Mes',f:'t'},{h:'ΣDDD',f:'n1'},{h:'Días paciente',f:'n0'},{h:'Camas (suma mensual)',f:'n0'},{h:uTxt,f:'n1'},{h:'% Access',f:'%'}],filas:f2});
+    }
+  }catch(e){ console.warn('export PROA',e); }
+  const desc=['SYRA — Sensibilidad y Resistencia Antimicrobiana (IMSS · OOAD Tlaxcala · C.I.A.E.): tablero epidemiológico de antibiogramas y consumo de antimicrobianos.',
+    'Ubicación en el aplicativo: pestaña «Consumo de Antimicrobianos» › subpestaña «DDD / 100 camas».',
+    'Qué muestra: el consumo de antimicrobianos de cada hospital, calculado con la Plantilla de Recetas surtidas y traducido a DDD (Dosis Diaria Definida, OMS); se relaciona con las camas y los días paciente de PARTE II, se clasifica por AWaRe y por grupo farmacológico, y se resume en el recuadro PROA-08.',
+    'Este archivo contiene únicamente la información que responde a los filtros elegidos abajo. No incluye los bloques que no se pueden filtrar (consolidado OOAD de CONSABI y antibióticos de mayor riesgo).'];
+  const fuentes='Fuentes: Plantilla de Recetas (consumo); método DDD de la OMS (ATC/DDD); PARTE II (días paciente y camas). Especialidad = la del médico que prescribe; con especialidad elegida los DDD son una estimación derivada (piezas × factor DDD÷pieza del hospital).';
+  const fecha=new Date().toLocaleString('es-MX',{dateStyle:'long',timeStyle:'short'});
+  const base=`SYRA DDD-100 camas - ${hosp.split(' · ')[0]} - ${_ddSinEmoji(c.etq)}${_proaEsp.length?' - '+espNom:''}`.replace(/[–—]/g,'-').replace(/[\\/:*?"<>|·]/g,'').replace(/\s+/g,' ').trim().slice(0,120);
+  return {titulo:'SYRA · Consumo de Antimicrobianos · DDD / 100 camas',desc,filtros,sec,fuentes,fecha,base};
+}
+
+// ── Excel ──
+function _ddXlsx(m){
+  const colL=n=>{let s='';n++;while(n>0){const r=(n-1)%26;s=String.fromCharCode(65+r)+s;n=Math.floor((n-1)/26);}return s;};
+  const sh=[]; // {nombre, xml}
+  const cell=(c,r,v,st)=>{ const ref=colL(c)+r; if(v==null||v==='') return `<c r="${ref}" s="${st}"/>`; return typeof v==='number'&&isFinite(v)?`<c r="${ref}" s="${st}"><v>${v}</v></c>`:`<c r="${ref}" s="${st}" t="inlineStr"><is><t xml:space="preserve">${_xe(v)}</t></is></c>`; };
+  const stNum={n0:4,n1:3,n2:3,'$':7,'%':8,t:2};
+  const hoja=(nombre,filas,anchos,mer)=>{ sh.push({nombre,xml:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView showGridLines="0" workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><cols>${anchos.map((w,i)=>`<col min="${i+1}" max="${i+1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${filas.join('')}</sheetData>${mer&&mer.length?`<mergeCells count="${mer.length}">${mer.map(x=>`<mergeCell ref="${x}"/>`).join('')}</mergeCells>`:''}</worksheet>`}); };
+  const fila=(r,celdas,ht)=>`<row r="${r}"${ht?` ht="${ht}" customHeight="1"`:''}>${celdas.join('')}</row>`;
+  // Resumen
+  let r=1; const f=[]; const A=[];
+  f.push(fila(r,[cell(0,r,m.titulo,5)],24)); r++; f.push(fila(r,[cell(0,r,'Generado: '+m.fecha,6)])); r+=2;
+  const mer=[]; m.desc.forEach(t=>{ f.push(fila(r,[cell(0,r,t,10),cell(1,r,'',10)],t.length>230?62:(t.length>115?34:18))); mer.push('A'+r+':B'+r); r++; });
+  r++; f.push(fila(r,[cell(0,r,'Filtros aplicados',9)])); r++;
+  m.filtros.forEach(x=>{ f.push(fila(r,[cell(0,r,x[0],9),cell(1,r,x[1],2)])); r++; });
+  r++; f.push(fila(r,[cell(0,r,'Contenido (hojas)',9)])); r++;
+  m.sec.forEach(s=>{ f.push(fila(r,[cell(0,r,s.id,2),cell(1,r,s.t,2)])); r++; });
+  r++; f.push(fila(r,[cell(0,r,m.fuentes,10),cell(1,r,'',10)],48)); mer.push('A'+r+':B'+r);
+  hoja('Resumen',f,[34,90],mer);
+  m.sec.forEach(s=>{
+    const ff=[]; let q=1;
+    ff.push(fila(q,[cell(0,q,s.t,5)],22)); q++;
+    ff.push(fila(q,[cell(0,q,_ddSinEmoji(m.filtros[0][1])+' · '+m.filtros[1][1]+(m.filtros[5][1]!=='Todo el hospital'?' · '+m.filtros[5][1]:''),6)])); q++;
+    if(s.nota){ ff.push(fila(q,[cell(0,q,s.nota,6)])); q++; } q++;
+    ff.push(fila(q,s.cols.map((c,i)=>cell(i,q,c.h,1)),30)); q++;
+    s.filas.forEach(row=>{ ff.push(fila(q,s.cols.map((c,i)=>{ const f0=s.fmtFila&&i===1?s.fmtFila(row):c.f; return cell(i,q,row[i],stNum[f0]||2); }))); q++; });
+    if(!s.filas.length){ ff.push(fila(q,[cell(0,q,'Sin datos con los filtros elegidos.',6)])); }
+    const w=s.cols.map((c,i)=>{ let mx=c.h.length; s.filas.forEach(rw=>{ const v=rw[i]; const l=typeof v==='number'?12:String(v==null?'':v).length; if(l>mx) mx=l; }); return Math.min(Math.max(mx+3,10),i===0&&s.cols[0].f==='t'?44:(c.h==='Antimicrobianos incluidos'?70:46)); });
+    hoja(s.id.slice(0,31),ff,w);
+  });
+  const files=[
+    {n:'[Content_Types].xml',d:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sh.map((x,i)=>`<Override PartName="/xl/worksheets/sheet${i+1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`},
+    {n:'_rels/.rels',d:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`},
+    {n:'xl/workbook.xml',d:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sh.map((x,i)=>`<sheet name="${_xe(x.nombre)}" sheetId="${i+1}" r:id="rId${i+1}"/>`).join('')}</sheets></workbook>`},
+    {n:'xl/_rels/workbook.xml.rels',d:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sh.map((x,i)=>`<Relationship Id="rId${i+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i+1}.xml"/>`).join('')}<Relationship Id="rId${sh.length+1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`},
+    {n:'xl/styles.xml',d:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="3"><numFmt numFmtId="164" formatCode="#,##0.0"/><numFmt numFmtId="165" formatCode="&quot;$&quot;#,##0"/><numFmt numFmtId="166" formatCode="0.0&quot;%&quot;"/></numFmts><fonts count="4"><font><sz val="10"/><name val="Calibri"/></font><font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font><font><b/><sz val="14"/><color rgb="FF154F39"/><name val="Calibri"/></font><font><b/><sz val="10"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF154F39"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFCBD5E1"/></left><right style="thin"><color rgb="FFCBD5E1"/></right><top style="thin"><color rgb="FFCBD5E1"/></top><bottom style="thin"><color rgb="FFCBD5E1"/></bottom><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="11"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf><xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf><xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/><xf numFmtId="3" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/><xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top"/></xf><xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/><xf numFmtId="166" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1"/><xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`}
+  ].concat(sh.map((x,i)=>({n:`xl/worksheets/sheet${i+1}.xml`,d:x.xml})));
+  return _zipArmar(files).slice(0,undefined,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+}
+
+// ── Word ──
+function _ddDocx(m){
+  const run=(t,o)=>{o=o||{};return `<w:r><w:rPr>${o.b?'<w:b/>':''}${o.i?'<w:i/>':''}${o.c?`<w:color w:val="${o.c}"/>`:''}<w:sz w:val="${o.sz||20}"/></w:rPr><w:t xml:space="preserve">${_xe(t)}</w:t></w:r>`;};
+  const par=(t,o)=>{o=o||{};return `<w:p><w:pPr><w:spacing w:before="${o.bef||0}" w:after="${o.aft==null?80:o.aft}"/>${o.jc?`<w:jc w:val="${o.jc}"/>`:''}${o.keep?'<w:keepNext/>':''}</w:pPr>${run(t,o)}</w:p>`;};
+  const tc=(t,w,o)=>{o=o||{};return `<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/>${o.fill?`<w:shd w:val="clear" w:color="auto" w:fill="${o.fill}"/>`:''}<w:vAlign w:val="center"/></w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/><w:jc w:val="${o.jc||'left'}"/></w:pPr>${run(t,{b:o.b,c:o.c,sz:o.sz||17})}</w:p></w:tc>`;};
+  const borde=['top','left','bottom','right','insideH','insideV'].map(k=>`<w:${k} w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>`).join('');
+  const total=13400; // ancho útil (horizontal carta, márgenes 1.5 cm)
+  const tabla=(cols,filas,fmtFila)=>{
+    const pesos=cols.map((c,i)=>{ let mx=c.h.length; filas.forEach(r=>{ const v=r[i]; const l=typeof v==='number'?10:String(v==null?'':v).length; if(l>mx) mx=l; }); return c.f==='t'?Math.min(Math.max(mx,8),48):Math.min(Math.max(mx,7),16); });
+    const sp=pesos.reduce((a,b)=>a+b,0); const ws=pesos.map(p=>Math.max(700,Math.floor(p/sp*total)));
+    let x=`<w:tbl><w:tblPr><w:tblW w:w="${ws.reduce((a,b)=>a+b,0)}" w:type="dxa"/><w:tblBorders>${borde}</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="60" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${ws.map(w=>`<w:gridCol w:w="${w}"/>`).join('')}</w:tblGrid>`;
+    x+=`<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>${cols.map((c,i)=>tc(c.h,ws[i],{fill:'154F39',b:1,c:'FFFFFF',jc:'center'})).join('')}</w:tr>`;
+    filas.forEach((r,ri)=>{ const ult=/^(Total|Rango completo)/.test(String(r[0])); x+=`<w:tr><w:trPr><w:cantSplit/></w:trPr>${cols.map((c,i)=>{ const f0=fmtFila&&i===1?fmtFila(r):c.f; return tc(_ddFmt(r[i],f0),ws[i],{jc:f0==='t'?'left':'right',b:ult,fill:ult?'DCFCE7':(ri%2?'F8FAFC':'')}); }).join('')}</w:tr>`; });
+    return x+'</w:tbl>';
+  };
+  let body='';
+  body+=par(m.titulo,{b:1,sz:34,c:'154F39',aft:40});
+  body+=par('Generado: '+m.fecha,{sz:17,c:'64748B',aft:160});
+  m.desc.forEach(t=>body+=par(t,{sz:19}));
+  body+=par('Filtros aplicados',{b:1,sz:24,c:'154F39',bef:160,keep:1});
+  body+=tabla([{h:'Filtro',f:'t'},{h:'Valor',f:'t'}],m.filtros);
+  m.sec.forEach(s=>{
+    body+=par(s.t,{b:1,sz:24,c:'154F39',bef:240,aft:40,keep:1});
+    if(s.nota) body+=par(s.nota,{i:1,sz:17,c:'475569',keep:1});
+    body+=s.filas.length?tabla(s.cols,s.filas,s.fmtFila):par('Sin datos con los filtros elegidos.',{sz:18});
+  });
+  body+=par(m.fuentes,{i:1,sz:17,c:'475569',bef:240});
+  const doc=`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="15840" w:h="12240" w:orient="landscape"/><w:pgMar w:top="850" w:right="850" w:bottom="850" w:left="850" w:header="400" w:footer="400" w:gutter="0"/></w:sectPr></w:body></w:document>`;
+  const files=[
+    {n:'[Content_Types].xml',d:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/></Types>`},
+    {n:'_rels/.rels',d:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`},
+    {n:'word/_rels/document.xml.rels',d:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`},
+    {n:'word/styles.xml',d:`<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Calibri"/><w:sz w:val="20"/><w:lang w:val="es-MX"/></w:rPr></w:rPrDefault></w:docDefaults></w:styles>`},
+    {n:'word/document.xml',d:doc}
+  ];
+  return _zipArmar(files).slice(0,undefined,'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+}
+function ddDescargar(tipo){
+  try{
+    const m=_ddModelo(); if(!m){ alert('Aún no hay datos para descargar.'); return; }
+    const blob=tipo==='xlsx'?_ddXlsx(m):_ddDocx(m);
+    const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download=m.base+'.'+tipo;
+    document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },1500);
+  }catch(e){ console.error('Descarga',e); alert('No se pudo generar el archivo: '+e.message); }
+}
 
 initDashboard();
 </script>
