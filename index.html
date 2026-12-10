@@ -5658,21 +5658,24 @@ function setAwareChip(cat){ toggleAwareFilter(cat); }
 // (piezas de Recetas por especialidad × factor DDD÷pieza del hospital/mes ÷ días paciente del servicio de PARTE II).
 let _proaEsp=[];            // claves de especialidad elegidas ([] = todo el hospital)
 let _proaUnidad='dp1000';   // 'dp1000' = DDD por 1,000 días-paciente · 'camas100' = DDD por 100 camas
-let _proaMeses=null;        // null = últimos 12 meses con consumo · o arreglo de meses elegidos ['2026-03',...]
+let _proaEspAbierto=false;  // lista desplegable de especialidades abierta
 let _proaDim='aware';       // 'aware' | 'grupo' | 'abx'
-function proaSet(k,v){ if(k==='unidad')_proaUnidad=v; else if(k==='rango')_proaMeses=null; else if(k==='dim')_proaDim=v; renderConsumoDDD(); }
-function proaToggleMes(m){ const todos=_proaTodosMeses(); const s=new Set(_proaMesesRango(todos)); if(s.has(m))s.delete(m); else s.add(m); _proaMeses=s.size?[...s].sort():null; renderConsumoDDD(); }
-function proaToggleEsp(k){ const s=new Set(_proaEsp); if(s.has(k))s.delete(k); else s.add(k); _proaEsp=[...s]; renderConsumoDDD(); }
-function proaLimpiaEsp(){ _proaEsp=[]; renderConsumoDDD(); }
+function proaSet(k,v){ if(k==='unidad')_proaUnidad=v; else if(k==='dim')_proaDim=v; renderConsumoDDD(); }
+function proaToggleEsp(k){ const s=new Set(_proaEsp); if(s.has(k))s.delete(k); else s.add(k); _proaEsp=[...s]; _proaEspAbierto=true; renderConsumoDDD(); }
+function proaLimpiaEsp(){ _proaEsp=[]; _proaEspAbierto=true; renderConsumoDDD(); }
+function proaEspAbrir(ab){ _proaEspAbierto=!!ab; }
+document.addEventListener('click',function(e){ if(_proaEspAbierto && !e.target.closest('#proa-espdd')){ _proaEspAbierto=false; const d=document.querySelector('#proa-espdd'); if(d) d.open=false; } });
 function _proaHids(){ return _consumoHospital==='DELEGACIONAL'?consumoHospIdsV2():(_consumoHospital?[_consumoHospital]:[]); }
 function _proaTodosMeses(){
   const s=new Set();
   _proaHids().forEach(h=>{ const per=(CONSUMO_DATA_V2[h]||{}).periodos||{}; Object.keys(per).forEach(m=>{ if(per[m]&&per[m].consumo_cargado) s.add(m); }); });
   return [...s].sort();
 }
+// Los meses son los que están elegidos arriba en la pestaña (chips «Mes» y «Sumar rápido»)
 function _proaMesesRango(all){
-  if(_proaMeses&&_proaMeses.length){ const f=all.filter(m=>_proaMeses.includes(m)); if(f.length) return f; }
-  return all.slice(-12);
+  const sel=(_consumoMeses&&_consumoMeses.length?_consumoMeses:(_consumoPeriodo?[_consumoPeriodo]:[])).slice().sort();
+  const f=all.filter(m=>sel.includes(m));
+  return f.length?f:all.slice(-1);
 }
 function _proaEspOpciones(){
   const o={};
@@ -5752,9 +5755,6 @@ function _proaPanelHtml(){
   const conDato=filas.filter(f=>f.t);
   const chip=(act,onc,label,title)=>`<button onclick="${onc}" ${title?`title="${title}"`:''} style="padding:5px 12px;border-radius:8px;font-size:.72rem;font-weight:700;cursor:pointer;border:1.5px solid #154f39;background:${act?'#154f39':'#fff'};color:${act?'#fff':'#154f39'};">${label}</button>`;
   const lbl=x=>`<span style="font-size:.68rem;color:#475569;font-weight:700;">${x}</span>`;
-  const rango=`<div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">${lbl('Meses:')}
-    ${chip(!_proaMeses,"proaSet('rango','ult12')",'Últimos 12 meses','Los 12 meses más recientes con consumo cargado')}
-    ${todos.map(m=>chip(meses.includes(m),`proaToggleMes('${m}')`,mesNombre(m,true),'Clic para agregar o quitar este mes')).join('')}</div>`;
   const unidad=`<div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">${lbl('Unidad:')}
     ${chip(_proaUnidad==='dp1000',"proaSet('unidad','dp1000')",'Por 1,000 días-paciente')}
     ${chip(_proaUnidad==='camas100',"proaSet('unidad','camas100')",'Por 100 camas')}</div>`;
@@ -5762,9 +5762,13 @@ function _proaPanelHtml(){
     ${chip(dim==='aware',"proaSet('dim','aware')",'Grupo AWaRe')}
     ${chip(dim==='grupo',"proaSet('dim','grupo')",'Grupo farmacológico')}
     ${chip(dim==='abx',"proaSet('dim','abx')",'Antibiótico')}</div>`;
-  const espChips=claves.length?`<div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">${lbl('Especialidad:')}
-    ${chip(!_proaEsp.length,'proaLimpiaEsp()','Todo el hospital')}
-    ${claves.map(k=>chip(_proaEsp.includes(k),`proaToggleEsp('${k.replace(/'/g,"\\'")}')`,opc[k].nombre)).join('')}</div>`:'';
+  const espChips=claves.length?`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">${lbl('Especialidad:')}
+    <details id="proa-espdd" ${_proaEspAbierto?'open':''} ontoggle="proaEspAbrir(this.open)" style="position:relative;">
+      <summary style="list-style:none;cursor:pointer;padding:5px 12px;border-radius:8px;font-size:.72rem;font-weight:700;border:1.5px solid #154f39;background:#fff;color:#154f39;min-width:240px;max-width:420px;display:flex;justify-content:space-between;align-items:center;gap:8px;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${_proaEsp.length?(_proaEsp.length===1?opc[_proaEsp[0]].nombre:_proaEsp.length+' especialidades seleccionadas'):'Todo el hospital'}</span><span>▾</span></summary>
+      <div style="position:absolute;z-index:30;top:100%;left:0;margin-top:4px;background:#fff;border:1.5px solid #154f39;border-radius:10px;box-shadow:0 10px 24px -10px rgba(0,0,0,.35);padding:6px;min-width:280px;max-height:300px;overflow-y:auto;">
+        <label style="display:flex;gap:8px;align-items:center;padding:5px 8px;font-size:.74rem;font-weight:700;color:#000;cursor:pointer;border-radius:6px;"><input type="checkbox" ${!_proaEsp.length?'checked':''} onchange="proaLimpiaEsp()"> Todo el hospital</label>
+        ${claves.map(k=>`<label style="display:flex;gap:8px;align-items:center;padding:5px 8px;font-size:.74rem;color:#000;cursor:pointer;border-radius:6px;"><input type="checkbox" ${_proaEsp.includes(k)?'checked':''} onchange="proaToggleEsp('${k.replace(/'/g,"\\'")}')"> ${opc[k].nombre}</label>`).join('')}
+      </div></details></div>`:'';
   // Totales del rango
   const tot={ab:{},dp:0,camas:0}; conDato.forEach(f=>{ Object.entries(f.t.ab).forEach(([k,v])=>{ if(!tot.ab[k]) tot.ab[k]={ddd:0,aware:v.aware}; tot.ab[k].ddd+=v.ddd; }); tot.dp+=f.t.dp; tot.camas+=f.t.camas; });
   const awTot=_proaSeries(tot,'aware'), dddTot=_proaSum(awTot);
@@ -5835,9 +5839,9 @@ function _proaPanelHtml(){
   const fuentes=`<div style="font-size:.68rem;color:#334155;background:#fff;border:1px solid #bbf7d0;border-radius:8px;padding:7px 11px;margin-top:8px;line-height:1.6;"><b>Fuentes:</b> consumo (piezas surtidas) y clasificación AWaRe → <b>Plantilla de Recetas</b> · DDD (dosis diaria definida) → <b>método OMS/ATC</b>, calculado sobre esas recetas · días-paciente y camas → <b>PARTE II</b>.${_proaEsp.length?' · Especialidad → la que registra el médico que prescribe en la receta.':''}</div>`;
   return `<div id="proa-panel" style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:14px;padding:16px 18px;margin-top:14px;margin-bottom:14px;color:#000;">
     <div style="font-size:.95rem;font-weight:800;color:#14532d;">PROA-08 · Consumo mensual de antimicrobianos</div>
-    <div style="font-size:.74rem;color:#334155;line-height:1.55;margin:4px 0 10px;">Aquí ves cuánto antimicrobiano se consumió <b>cada mes</b>, para todo el hospital o para una o varias especialidades (por ejemplo Pediatría), separado por <b>grupo AWaRe</b>, por <b>grupo farmacológico</b> o por <b>antibiótico</b>. Obedece el hospital, la Vía, el tipo de Receta y el AWaRe que elegiste arriba; con los filtros de este recuadro eliges especialidad, forma de verlo, unidad y meses.</div>
-    <div style="display:flex;flex-direction:column;gap:8px;">${espChips}${verPor}${unidad}${rango}</div>
-    <div style="font-size:.66rem;color:#475569;margin-top:8px;">Mostrando: <b>${hospTxt}</b> · <b>${selTxt}</b> · Vía: <b>${viaTxt}</b> · Receta: <b>${tipoTxt}</b> · AWaRe: <b>${awTxt}</b></div>
+    <div style="font-size:.74rem;color:#334155;line-height:1.55;margin:4px 0 10px;">Aquí ves cuánto antimicrobiano se consumió <b>cada mes</b>, para todo el hospital o para una o varias especialidades (por ejemplo Pediatría), separado por <b>grupo AWaRe</b>, por <b>grupo farmacológico</b> o por <b>antibiótico</b>. Obedece el hospital, la Vía, el tipo de Receta y el AWaRe que elegiste arriba; los meses son los que elegiste arriba; con los filtros de este recuadro eliges especialidad, forma de verlo y unidad.</div>
+    <div style="display:flex;flex-direction:column;gap:8px;">${espChips}${verPor}${unidad}</div>
+    <div style="font-size:.66rem;color:#475569;margin-top:8px;">Mostrando: <b>${hospTxt}</b> · <b>${selTxt}</b> · Meses: <b>${meses.map(m=>mesNombre(m,true)).join(', ')}</b> · Vía: <b>${viaTxt}</b> · Receta: <b>${tipoTxt}</b> · AWaRe: <b>${awTxt}</b></div>
     ${fuentes}
     ${conDato.length?kpis:'<div style="padding:16px;color:#64748b;font-size:.78rem;">Sin datos para esta selección en los meses elegidos.</div>'}
     ${conDato.length?`<div style="font-size:.8rem;font-weight:800;color:#0f172a;">${unidTxt}, por mes y ${dimTxt}</div><div style="display:flex;gap:12px;margin:4px 0 6px;flex-wrap:wrap;">${leyenda}</div><div style="display:flex;align-items:flex-end;gap:8px;overflow-x:auto;padding-bottom:4px;">${barras}</div>${tend}${tabla}`:''}
