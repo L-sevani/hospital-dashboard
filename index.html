@@ -5658,13 +5658,25 @@ function setAwareChip(cat){ toggleAwareFilter(cat); }
 // (piezas de Recetas por especialidad × factor DDD÷pieza del hospital/mes ÷ días paciente del servicio de PARTE II).
 let _proaEsp=[];            // claves de especialidad elegidas ([] = todo el hospital)
 let _proaUnidad='dp1000';   // 'dp1000' = DDD por 1,000 días-paciente · 'camas100' = DDD por 100 camas
-let _proaEspAbierto=false;  // lista desplegable de especialidades abierta
+let _proaEspAbierto='';     // id de la lista desplegable de especialidades que está abierta ('' = ninguna)
 let _proaDim='aware';       // 'aware' | 'grupo' | 'abx'
 function proaSet(k,v){ if(k==='unidad')_proaUnidad=v; else if(k==='dim')_proaDim=v; renderConsumoDDD(); }
-function proaToggleEsp(k){ const s=new Set(_proaEsp); if(s.has(k))s.delete(k); else s.add(k); _proaEsp=[...s]; _proaEspAbierto=true; renderConsumoDDD(); }
-function proaLimpiaEsp(){ _proaEsp=[]; _proaEspAbierto=true; renderConsumoDDD(); }
-function proaEspAbrir(ab){ _proaEspAbierto=!!ab; }
-document.addEventListener('click',function(e){ if(_proaEspAbierto && !e.target.closest('#proa-espdd')){ _proaEspAbierto=false; const d=document.querySelector('#proa-espdd'); if(d) d.open=false; } });
+function proaToggleEsp(k,dd){ const s=new Set(_proaEsp); if(s.has(k))s.delete(k); else s.add(k); _proaEsp=[...s]; _proaEspAbierto=dd||''; renderConsumoDDD(); }
+function proaLimpiaEsp(dd){ _proaEsp=[]; _proaEspAbierto=dd||''; renderConsumoDDD(); }
+function proaEspAbrir(id,ab){ if(ab) _proaEspAbierto=id; else if(_proaEspAbierto===id) _proaEspAbierto=''; }
+document.addEventListener('click',function(e){ if(_proaEspAbierto && !e.target.closest('.proa-espdd')){ const d=document.getElementById(_proaEspAbierto); _proaEspAbierto=''; if(d) d.open=false; } });
+// Lista desplegable con casillas para elegir una o varias especialidades (la misma selección se usa en las tres partes: PROA-08, antibióticos y grupos farmacológicos)
+function _proaEspDdHtml(suf){
+  const opc=_proaEspOpciones(); const claves=Object.keys(opc).sort((a,b)=>opc[b].piezas-opc[a].piezas);
+  if(!claves.length) return '';
+  const sel=_proaEsp.filter(k=>opc[k]); const id='proa-espdd-'+suf;
+  return `<details id="${id}" class="proa-espdd" ${_proaEspAbierto===id?'open':''} ontoggle="proaEspAbrir('${id}',this.open)" style="position:relative;display:inline-block;">
+      <summary style="list-style:none;cursor:pointer;padding:5px 12px;border-radius:8px;font-size:.72rem;font-weight:700;border:1.5px solid #154f39;background:#fff;color:#154f39;min-width:240px;max-width:420px;display:flex;justify-content:space-between;align-items:center;gap:8px;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${sel.length?(sel.length===1?opc[sel[0]].nombre:sel.length+' especialidades seleccionadas'):'Todo el hospital'}</span><span>▾</span></summary>
+      <div style="position:absolute;z-index:30;top:100%;left:0;margin-top:4px;background:#fff;border:1.5px solid #154f39;border-radius:10px;box-shadow:0 10px 24px -10px rgba(0,0,0,.35);padding:6px;min-width:280px;max-height:300px;overflow-y:auto;">
+        <label style="display:flex;gap:8px;align-items:center;padding:5px 8px;font-size:.74rem;font-weight:700;color:#000;cursor:pointer;border-radius:6px;"><input type="checkbox" ${!sel.length?'checked':''} onchange="proaLimpiaEsp('${id}')"> Todo el hospital</label>
+        ${claves.map(k=>`<label style="display:flex;gap:8px;align-items:center;padding:5px 8px;font-size:.74rem;color:#000;cursor:pointer;border-radius:6px;"><input type="checkbox" ${sel.includes(k)?'checked':''} onchange="proaToggleEsp('${k.replace(/'/g,"\\'")}','${id}')"> ${opc[k].nombre}</label>`).join('')}
+      </div></details>`;
+}
 function _proaHids(){ return _consumoHospital==='DELEGACIONAL'?consumoHospIdsV2():(_consumoHospital?[_consumoHospital]:[]); }
 function _proaTodosMeses(){
   const s=new Set();
@@ -5731,6 +5743,32 @@ function _proaMes(mes,claves){
   });
   return ok?t:null;
 }
+// Antibióticos consumidos por la(s) especialidad(es) elegidas en el panel PROA-08, sumando los meses elegidos arriba.
+// Mismo cruce estimado: piezas de Recetas de la especialidad × factor DDD÷pieza del hospital/mes.
+function _proaTopEsp(meses){
+  if(!_proaEsp.length) return null;
+  const acc={};
+  _proaHids().forEach(h=>{
+    (meses||[]).forEach(mes=>{
+      const cm=consumoParaHospitalV2(h,mes,'mensual'); if(!cm||!cm.consumo_cargado||!cm.top_antibioticos) return;
+      const uni=ESPECIALIDAD_DATA&&ESPECIALIDAD_DATA.periodos&&ESPECIALIDAD_DATA.periodos[mes]
+        ? Object.values(ESPECIALIDAD_DATA.periodos[mes].por_unidad||{}).find(u=>u.hospital_id===h) : null;
+      if(!uni) return;
+      const info={}; cm.top_antibioticos.forEach(x=>{ if(x.piezas>0) info[x.antibiotico]=x; });
+      const nombres=Object.keys(info);
+      (uni.especialidades||[]).forEach(e=>{
+        if(!_proaEsp.includes(_claveEspCatalogo(e.especialidad))) return;
+        Object.entries(e.por_antibiotico||{}).forEach(([nab,pz])=>{
+          const m=matchConsumoName(nab,nombres); if(!m) return; const x=info[m];
+          if(!acc[m]) acc[m]={antibiotico:m,ddd:0,aware:x.aware,piezas:0,costo:0,piezasConPrecio:0,presentaciones:{}};
+          acc[m].ddd+=pz*x.ddd/x.piezas; acc[m].piezas+=pz;
+          if(x.piezasConPrecio>0){ acc[m].costo+=pz*(x.costo/x.piezasConPrecio); acc[m].piezasConPrecio+=pz; }
+        });
+      });
+    });
+  });
+  return Object.values(acc).sort((a,b)=>b.ddd-a.ddd);
+}
 function _proaGrpAware(k){ return (k==='Access'||k==='Watch'||k==='Reserve')?k:'Sin clasificar'; }
 function _proaClave(dim,nombre,aware){ return dim==='aware'?_proaGrpAware(aware):(dim==='grupo'?grupoFarmacologico(nombre):nombre); }
 // DDD de un mes agrupado por la dimensión elegida
@@ -5763,12 +5801,7 @@ function _proaPanelHtml(){
     ${chip(dim==='grupo',"proaSet('dim','grupo')",'Grupo farmacológico')}
     ${chip(dim==='abx',"proaSet('dim','abx')",'Antibiótico')}</div>`;
   const espChips=claves.length?`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">${lbl('Especialidad:')}
-    <details id="proa-espdd" ${_proaEspAbierto?'open':''} ontoggle="proaEspAbrir(this.open)" style="position:relative;">
-      <summary style="list-style:none;cursor:pointer;padding:5px 12px;border-radius:8px;font-size:.72rem;font-weight:700;border:1.5px solid #154f39;background:#fff;color:#154f39;min-width:240px;max-width:420px;display:flex;justify-content:space-between;align-items:center;gap:8px;"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${_proaEsp.length?(_proaEsp.length===1?opc[_proaEsp[0]].nombre:_proaEsp.length+' especialidades seleccionadas'):'Todo el hospital'}</span><span>▾</span></summary>
-      <div style="position:absolute;z-index:30;top:100%;left:0;margin-top:4px;background:#fff;border:1.5px solid #154f39;border-radius:10px;box-shadow:0 10px 24px -10px rgba(0,0,0,.35);padding:6px;min-width:280px;max-height:300px;overflow-y:auto;">
-        <label style="display:flex;gap:8px;align-items:center;padding:5px 8px;font-size:.74rem;font-weight:700;color:#000;cursor:pointer;border-radius:6px;"><input type="checkbox" ${!_proaEsp.length?'checked':''} onchange="proaLimpiaEsp()"> Todo el hospital</label>
-        ${claves.map(k=>`<label style="display:flex;gap:8px;align-items:center;padding:5px 8px;font-size:.74rem;color:#000;cursor:pointer;border-radius:6px;"><input type="checkbox" ${_proaEsp.includes(k)?'checked':''} onchange="proaToggleEsp('${k.replace(/'/g,"\\'")}')"> ${opc[k].nombre}</label>`).join('')}
-      </div></details></div>`:'';
+    ${_proaEspDdHtml('panel')}</div>`:'';
   // Totales del rango
   const tot={ab:{},dp:0,camas:0}; conDato.forEach(f=>{ Object.entries(f.t.ab).forEach(([k,v])=>{ if(!tot.ab[k]) tot.ab[k]={ddd:0,aware:v.aware}; tot.ab[k].ddd+=v.ddd; }); tot.dp+=f.t.dp; tot.camas+=f.t.camas; });
   const awTot=_proaSeries(tot,'aware'), dddTot=_proaSum(awTot);
@@ -6000,7 +6033,12 @@ function renderConsumoDDDBase(){
   const fmtMoney=v=>'$'+Math.round(v).toLocaleString('es-MX');
   const fmtPrecio=v=>'$'+v.toLocaleString('es-MX',{minimumFractionDigits:2,maximumFractionDigits:2});
   const fmtM=v=>metrica==='costo'?fmtMoney(v):(metrica==='piezas'?Math.round(v).toLocaleString('es-MX'):v.toLocaleString('es-MX',{maximumFractionDigits:1}));
-  const topFull=d.top_antibioticos.filter(a=>!activeFilt||activeFilt.has(a.aware)).slice().sort((a,b)=>valM(b)-valM(a));
+  const _topEsp=_proaEsp.length?(_proaTopEsp(msC)||[]):null;      // si hay especialidad elegida en PROA-08, estas dos secciones se calculan solo con lo que ella recetó
+  const _topBase=_topEsp||d.top_antibioticos;
+  const _espNotaTxt=_topEsp?`<div style="font-size:.68rem;color:#92400e;background:#fef3c7;border-radius:8px;padding:5px 10px;margin-bottom:8px;line-height:1.5;">Solo lo recetado por: <b>${_proaEsp.map(k=>(_proaEspOpciones()[k]||{}).nombre||k).join(' + ')}</b>. Es una estimación: piezas que recetó esa especialidad × factor DDD÷pieza del hospital. La misma especialidad se aplica también en el recuadro PROA-08.</div>`:'';
+  const _espSel=suf=>{ const h=_proaEspDdHtml(suf); return h?`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;"><span style="font-size:.68rem;color:#475569;font-weight:700;">Especialidad:</span>${h}</div>`:''; };
+  const _espNotaTop=_espSel('top')+_espNotaTxt, _espNotaGrp=_espSel('grp')+_espNotaTxt;
+  const topFull=_topBase.filter(a=>!activeFilt||activeFilt.has(a.aware)).slice().sort((a,b)=>valM(b)-valM(a));
   const top=topFull.slice(0,10);
   const maxDdd=Math.max(...top.map(valM),1);
   const totalDddTop=topFull.reduce((s,a)=>s+valM(a),0);
@@ -6055,7 +6093,7 @@ function renderConsumoDDDBase(){
 
   // Consumo por grupo farmacológico, ordenado de mayor a menor
   const grupoMap={};
-  d.top_antibioticos.forEach(a=>{
+  _topBase.forEach(a=>{
     if(!_awareOk(a.aware)) return;
     const g=grupoFarmacologico(a.antibiotico);
     if(!grupoMap[g]) grupoMap[g]={ddd:0,items:[]};
@@ -6454,7 +6492,7 @@ function renderConsumoDDDBase(){
           <div style="font-size:.85rem;font-weight:800;color:#1e293b;">💊 Antimicrobianos con mayor consumo (${topTituloMetrica})${ctx()}</div>
           <div style="display:flex;">${metBtn('ddd','ΣDDD')}${metBtn('costo','💰 Costo')}${metBtn('piezas','📦 Piezas')}</div>
         </div>
-        <div style="display:flex;flex-direction:column;gap:8px;">${barsHtml}${otrosHtml}</div>
+        ${_espNotaTop}<div style="display:flex;flex-direction:column;gap:8px;">${barsHtml}${otrosHtml}</div>
         ${topNotas}
       </div>
       <div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:16px 18px;">
@@ -6470,7 +6508,7 @@ function renderConsumoDDDBase(){
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start;padding-top:14px;">
       <div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:16px 18px;">
         <div style="font-size:.85rem;font-weight:800;color:#1e293b;margin-bottom:12px;">🧪 Consumo por grupo farmacológico${ctx()}</div>
-        <div style="display:flex;flex-direction:column;gap:8px;">${gruposHtml}</div>
+        ${_espNotaGrp}<div style="display:flex;flex-direction:column;gap:8px;">${gruposHtml}</div>
       </div>
       <div style="background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:16px 18px;">
         <div style="font-size:.85rem;font-weight:800;color:#1e293b;margin-bottom:4px;">⚠️ Antibióticos de mayor riesgo${ctx(uniNom,'todo el período')}</div>
