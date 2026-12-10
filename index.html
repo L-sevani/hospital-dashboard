@@ -5535,7 +5535,7 @@ function _ordAplicar(id){
   const fijas=rows.filter(r=>r.dataset.ordfija==='1'), libres=rows.filter(r=>r.dataset.ordfija!=='1');
   if(!st||st.col==null||!st.dir){ libres.sort((a,b)=>a.dataset.ordi-b.dataset.ordi); }
   else{
-    const vals=libres.map(r=>{ const c=r.cells[st.col]; return c?c.innerText:''; });
+    const vals=libres.map(r=>{ const c=r.cells[st.col]; return c?(c.dataset.ord!==undefined?c.dataset.ord:c.innerText):''; });
     const nums=vals.map(_ordCeldaNum);
     const numerica=nums.filter(x=>x!==null).length>=Math.max(1,vals.filter(v=>v.trim()).length/2);
     const idx=libres.map((r,i)=>i);
@@ -5652,14 +5652,16 @@ function toggleAwareFilter(cat){
 }
 function setAwareChip(cat){ toggleAwareFilter(cat); }
 
-// ═════════ PROA-08 · DDD por grupo AWaRe con filtros (especialidad · unidad · rango de meses) ═════════
-// Panel nuevo arriba de DDD/100 camas. No modifica los cálculos existentes: reutiliza consumoParaHospitalV2
-// (DDD por AWaRe, días paciente y camas de PARTE II) y, para una especialidad, el mismo cruce estimado de siempre
+// ═════════ PROA-08 · DDD por grupo AWaRe / grupo farmacológico / antibiótico, con filtros ═════════
+// Panel debajo del cuadro de clasificación AWaRe. No modifica los cálculos existentes: reutiliza consumoParaHospitalV2
+// (respeta Vía, Receta, AWaRe y hospital elegidos arriba) y, para una especialidad, el cruce estimado de siempre
 // (piezas de Recetas por especialidad × factor DDD÷pieza del hospital/mes ÷ días paciente del servicio de PARTE II).
 let _proaEsp=[];            // claves de especialidad elegidas ([] = todo el hospital)
 let _proaUnidad='dp1000';   // 'dp1000' = DDD por 1,000 días-paciente · 'camas100' = DDD por 100 camas
-let _proaRango='ult12';     // 'ult12' | 'todo' | 'AAAA'
-function proaSet(k,v){ if(k==='unidad')_proaUnidad=v; else if(k==='rango')_proaRango=v; renderConsumoDDD(); }
+let _proaMeses=null;        // null = últimos 12 meses con consumo · o arreglo de meses elegidos ['2026-03',...]
+let _proaDim='aware';       // 'aware' | 'grupo' | 'abx'
+function proaSet(k,v){ if(k==='unidad')_proaUnidad=v; else if(k==='rango')_proaMeses=null; else if(k==='dim')_proaDim=v; renderConsumoDDD(); }
+function proaToggleMes(m){ const todos=_proaTodosMeses(); const s=new Set(_proaMesesRango(todos)); if(s.has(m))s.delete(m); else s.add(m); _proaMeses=s.size?[...s].sort():null; renderConsumoDDD(); }
 function proaToggleEsp(k){ const s=new Set(_proaEsp); if(s.has(k))s.delete(k); else s.add(k); _proaEsp=[...s]; renderConsumoDDD(); }
 function proaLimpiaEsp(){ _proaEsp=[]; renderConsumoDDD(); }
 function _proaHids(){ return _consumoHospital==='DELEGACIONAL'?consumoHospIdsV2():(_consumoHospital?[_consumoHospital]:[]); }
@@ -5669,8 +5671,7 @@ function _proaTodosMeses(){
   return [...s].sort();
 }
 function _proaMesesRango(all){
-  if(_proaRango==='todo') return all;
-  if(/^\d{4}$/.test(_proaRango)) return all.filter(m=>m.slice(0,4)===_proaRango);
+  if(_proaMeses&&_proaMeses.length){ const f=all.filter(m=>_proaMeses.includes(m)); if(f.length) return f; }
   return all.slice(-12);
 }
 function _proaEspOpciones(){
@@ -5691,41 +5692,47 @@ function _proaEspOpciones(){
   });
   return o;
 }
-// DDD por grupo AWaRe, días paciente y camas de un hospital en un mes (todo el hospital o solo las especialidades elegidas)
+// DDD por antibiótico (con su grupo AWaRe), días paciente y camas de un hospital en un mes
+// (todo el hospital o solo las especialidades elegidas). Respeta el filtro AWaRe de arriba.
 function _proaMesHosp(h,mes,claves){
   const cm=consumoParaHospitalV2(h,mes,'mensual');
-  if(!cm||!cm.consumo_cargado) return null;
-  const grp=k=>(k==='Access'||k==='Watch'||k==='Reserve')?k:'Sin clasificar';
+  if(!cm||!cm.consumo_cargado||!cm.top_antibioticos) return null;
+  const ab={}; let dp=0,camas=0;
   if(!claves.length){
-    const a={}; Object.entries(cm.por_aware||{}).forEach(([k,v])=>{ a[grp(k)]=(a[grp(k)]||0)+v; });
-    return {a,dp:cm.dias_paciente||0,camas:cm.camas||0};
-  }
-  const uni=ESPECIALIDAD_DATA&&ESPECIALIDAD_DATA.periodos&&ESPECIALIDAD_DATA.periodos[mes]
-    ? Object.values(ESPECIALIDAD_DATA.periodos[mes].por_unidad||{}).find(u=>u.hospital_id===h) : null;
-  if(!uni||!cm.top_antibioticos) return null;
-  const factor={},aw={}; cm.top_antibioticos.forEach(x=>{ if(x.piezas>0){ factor[x.antibiotico]=x.ddd/x.piezas; aw[x.antibiotico]=x.aware; } });
-  const nombres=Object.keys(factor), sv=_serviciosPorClave(cm.servicios);
-  const a={}; let dp=0,camas=0,hubo=false; const usadas=new Set();
-  (uni.especialidades||[]).forEach(e=>{
-    const k=_claveEspCatalogo(e.especialidad); if(!claves.includes(k)) return;
-    Object.entries(e.por_antibiotico||{}).forEach(([nab,pz])=>{
-      const m=matchConsumoName(nab,nombres);
-      if(m&&factor[m]!=null){ const g=grp(aw[m]); a[g]=(a[g]||0)+pz*factor[m]; hubo=true; }
+    cm.top_antibioticos.forEach(x=>{ if(x.ddd>0&&_awareOk(x.aware)) ab[x.antibiotico]={ddd:x.ddd,aware:x.aware}; });
+    dp=cm.dias_paciente||0; camas=cm.camas||0;
+  }else{
+    const uni=ESPECIALIDAD_DATA&&ESPECIALIDAD_DATA.periodos&&ESPECIALIDAD_DATA.periodos[mes]
+      ? Object.values(ESPECIALIDAD_DATA.periodos[mes].por_unidad||{}).find(u=>u.hospital_id===h) : null;
+    if(!uni) return null;
+    const factor={},aw={}; cm.top_antibioticos.forEach(x=>{ if(x.piezas>0){ factor[x.antibiotico]=x.ddd/x.piezas; aw[x.antibiotico]=x.aware; } });
+    const nombres=Object.keys(factor), sv=_serviciosPorClave(cm.servicios); const usadas=new Set(); let hubo=false;
+    (uni.especialidades||[]).forEach(e=>{
+      const k=_claveEspCatalogo(e.especialidad); if(!claves.includes(k)) return;
+      Object.entries(e.por_antibiotico||{}).forEach(([nab,pz])=>{
+        const m=matchConsumoName(nab,nombres);
+        if(m&&factor[m]!=null&&_awareOk(aw[m])){ if(!ab[m]) ab[m]={ddd:0,aware:aw[m]}; ab[m].ddd+=pz*factor[m]; hubo=true; }
+      });
+      usadas.add(k);
     });
-    usadas.add(k);
-  });
-  usadas.forEach(k=>{ if(sv[k]){ dp+=sv[k].dias_paciente||0; camas+=sv[k].camas||0; } });
-  if(!hubo||!(dp>0)) return null;
-  return {a,dp,camas};
+    usadas.forEach(k=>{ if(sv[k]){ dp+=sv[k].dias_paciente||0; camas+=sv[k].camas||0; } });
+    if(!hubo||!(dp>0)) return null;
+  }
+  return {ab,dp,camas};
 }
 function _proaMes(mes,claves){
-  const t={a:{},dp:0,camas:0}; let ok=false;
+  const t={ab:{},dp:0,camas:0}; let ok=false;
   _proaHids().forEach(h=>{
     const r=_proaMesHosp(h,mes,claves); if(!r) return; ok=true;
-    Object.entries(r.a).forEach(([k,v])=>{ t.a[k]=(t.a[k]||0)+v; }); t.dp+=r.dp; t.camas+=r.camas;
+    Object.entries(r.ab).forEach(([k,v])=>{ if(!t.ab[k]) t.ab[k]={ddd:0,aware:v.aware}; t.ab[k].ddd+=v.ddd; }); t.dp+=r.dp; t.camas+=r.camas;
   });
   return ok?t:null;
 }
+function _proaGrpAware(k){ return (k==='Access'||k==='Watch'||k==='Reserve')?k:'Sin clasificar'; }
+function _proaClave(dim,nombre,aware){ return dim==='aware'?_proaGrpAware(aware):(dim==='grupo'?grupoFarmacologico(nombre):nombre); }
+// DDD de un mes agrupado por la dimensión elegida
+function _proaSeries(t,dim){ const o={}; Object.entries(t.ab).forEach(([n,v])=>{ const k=_proaClave(dim,n,v.aware); o[k]=(o[k]||0)+v.ddd; }); return o; }
+function _proaSum(o){ return Object.values(o).reduce((s,v)=>s+v,0); }
 function _proaVal(ddd,t){
   const den=_proaUnidad==='dp1000'?t.dp:t.camas, f=_proaUnidad==='dp1000'?1000:100;
   return den>0?ddd/den*f:null;
@@ -5738,82 +5745,112 @@ function _proaPanelHtml(){
   const opc=_proaEspOpciones(); const claves=Object.keys(opc).sort((a,b)=>opc[b].piezas-opc[a].piezas);
   _proaEsp=_proaEsp.filter(k=>opc[k]);
   const unidTxt=_proaUnidad==='dp1000'?'DDD por 1,000 días-paciente':'DDD por 100 camas';
+  const unidCorta=_proaUnidad==='dp1000'?'/1,000 días pac.':'/100 camas';
   const selTxt=_proaEsp.length?_proaEsp.map(k=>opc[k].nombre).join(' + '):'Todo el hospital';
-  const filas=meses.map(m=>({m,t:_proaMes(m,_proaEsp)}));
+  const dim=_proaDim, dimTxt={aware:'grupo AWaRe',grupo:'grupo farmacológico',abx:'antibiótico'}[dim];
+  const filas=meses.map(m=>{ const t=_proaMes(m,_proaEsp); return {m,t,s:t?_proaSeries(t,dim):null}; });
   const conDato=filas.filter(f=>f.t);
   const chip=(act,onc,label,title)=>`<button onclick="${onc}" ${title?`title="${title}"`:''} style="padding:5px 12px;border-radius:8px;font-size:.72rem;font-weight:700;cursor:pointer;border:1.5px solid #154f39;background:${act?'#154f39':'#fff'};color:${act?'#fff':'#154f39'};">${label}</button>`;
-  const anios=[...new Set(todos.map(m=>m.slice(0,4)))];
-  const rango=`<div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;"><span style="font-size:.68rem;color:#475569;font-weight:700;">Meses:</span>
-    ${chip(_proaRango==='ult12',"proaSet('rango','ult12')",'Últimos 12 meses','Los 12 meses más recientes con consumo cargado')}
-    ${anios.map(y=>chip(_proaRango===y,`proaSet('rango','${y}')`,'Año '+y)).join('')}
-    ${chip(_proaRango==='todo',"proaSet('rango','todo')",'Todos')}</div>`;
-  const unidad=`<div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;"><span style="font-size:.68rem;color:#475569;font-weight:700;">Unidad:</span>
+  const lbl=x=>`<span style="font-size:.68rem;color:#475569;font-weight:700;">${x}</span>`;
+  const rango=`<div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">${lbl('Meses:')}
+    ${chip(!_proaMeses,"proaSet('rango','ult12')",'Últimos 12 meses','Los 12 meses más recientes con consumo cargado')}
+    ${todos.map(m=>chip(meses.includes(m),`proaToggleMes('${m}')`,mesNombre(m,true),'Clic para agregar o quitar este mes')).join('')}</div>`;
+  const unidad=`<div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">${lbl('Unidad:')}
     ${chip(_proaUnidad==='dp1000',"proaSet('unidad','dp1000')",'Por 1,000 días-paciente')}
     ${chip(_proaUnidad==='camas100',"proaSet('unidad','camas100')",'Por 100 camas')}</div>`;
-  const espChips=claves.length?`<div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;"><span style="font-size:.68rem;color:#475569;font-weight:700;">Especialidad:</span>
+  const verPor=`<div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">${lbl('Ver por:')}
+    ${chip(dim==='aware',"proaSet('dim','aware')",'Grupo AWaRe')}
+    ${chip(dim==='grupo',"proaSet('dim','grupo')",'Grupo farmacológico')}
+    ${chip(dim==='abx',"proaSet('dim','abx')",'Antibiótico')}</div>`;
+  const espChips=claves.length?`<div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">${lbl('Especialidad:')}
     ${chip(!_proaEsp.length,'proaLimpiaEsp()','Todo el hospital')}
     ${claves.map(k=>chip(_proaEsp.includes(k),`proaToggleEsp('${k.replace(/'/g,"\\'")}')`,opc[k].nombre)).join('')}</div>`:'';
   // Totales del rango
-  const tot={a:{},dp:0,camas:0}; conDato.forEach(f=>{ Object.entries(f.t.a).forEach(([k,v])=>{tot.a[k]=(tot.a[k]||0)+v;}); tot.dp+=f.t.dp; tot.camas+=f.t.camas; });
-  const dddTot=Object.values(tot.a).reduce((s,v)=>s+v,0);
+  const tot={ab:{},dp:0,camas:0}; conDato.forEach(f=>{ Object.entries(f.t.ab).forEach(([k,v])=>{ if(!tot.ab[k]) tot.ab[k]={ddd:0,aware:v.aware}; tot.ab[k].ddd+=v.ddd; }); tot.dp+=f.t.dp; tot.camas+=f.t.camas; });
+  const awTot=_proaSeries(tot,'aware'), dddTot=_proaSum(awTot);
   const valTot=_proaVal(dddTot,tot);
-  const pctAcc=dddTot?(tot.a.Access||0)/dddTot*100:null;
+  const pctAcc=dddTot?(awTot.Access||0)/dddTot*100:null;
   const kpi=(t,v,s)=>`<div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:10px 14px;min-width:150px;flex:1;"><div style="font-size:.64rem;color:#475569;font-weight:700;">${t}</div><div style="font-size:1.3rem;font-weight:800;color:#0f172a;">${v}</div><div style="font-size:.62rem;color:#64748b;">${s}</div></div>`;
   const kpis=`<div style="display:flex;gap:10px;flex-wrap:wrap;margin:10px 0;">
     ${kpi(unidTxt,fmt(valTot,1),'Rango completo'+(conDato.length?` · ${conDato.length} mes${conDato.length>1?'es':''}`:''))}
     ${kpi('ΣDDD',fmt(dddTot,0),'DDD totales del rango')}
-    ${kpi('% Access',pctAcc==null?'—':fmt(pctAcc,1)+'%','de los DDD (meta OMS ≥ 60%)')}
+    ${kpi('% Access',pctAcc==null?'—':fmt(pctAcc,1)+'%','de los DDD (meta OMS ≥ 70%)')}
     ${kpi('Días-paciente',fmt(tot.dp,0),_proaEsp.length?'de las especialidades elegidas':'del hospital')}</div>`;
-  // Barras apiladas por mes (Access / Watch / Reserve)
-  const orden=['Access','Watch','Reserve','Sin clasificar'];
-  const vals=conDato.map(f=>_proaVal(Object.values(f.t.a).reduce((s,v)=>s+v,0),f.t)||0);
+  // Series a mostrar (orden y color)
+  let keys;
+  if(dim==='aware') keys=['Access','Watch','Reserve','Sin clasificar'].filter(k=>conDato.some(f=>f.s[k]>0));
+  else{
+    const totS=_proaSeries(tot,dim);
+    const orden=Object.keys(totS).filter(k=>totS[k]>0).sort((a,b)=>totS[b]-totS[a]);
+    const N=dim==='grupo'?9:11; keys=orden.slice(0,N); if(orden.length>N) keys.push('Otros');
+  }
+  const colorDe=k=>dim==='aware'?(AWARE_COLORS[k]||'#94a3b8'):(k==='Otros'?'#94a3b8':PALETTE[keys.indexOf(k)%PALETTE.length]);
+  const sv=(f,k)=>{ if(!f.s) return 0; if(k==='Otros') return Object.entries(f.s).filter(([x])=>!keys.includes(x)).reduce((s,[,v])=>s+v,0); return f.s[k]||0; };
+  const totMes=f=>f.t?_proaSum(f.s):0;
+  const vals=conDato.map(f=>_proaVal(totMes(f),f.t)||0);
   const maxV=Math.max(...vals,0.0001);
   const barras=filas.map(f=>{
-    if(!f.t) return `<div style="display:flex;flex-direction:column;align-items:center;gap:4px;flex:1;min-width:46px;"><div style="font-size:.64rem;color:#94a3b8;">—</div><div style="height:130px;width:100%;"></div><div style="font-size:.64rem;color:#000;font-weight:700;">${mesNombre(f.m)}</div></div>`;
-    const tv=_proaVal(Object.values(f.t.a).reduce((s,v)=>s+v,0),f.t)||0;
-    const seg=orden.filter(k=>f.t.a[k]>0).map(k=>{ const v=_proaVal(f.t.a[k],f.t)||0; return `<div style="height:${(v/maxV*130).toFixed(1)}px;background:${AWARE_COLORS[k]};"></div>`; }).reverse().join('');
-    const tid=registerTip(`<div style="font-weight:700;">${mesNombre(f.m,true)} · ${selTxt}</div>${orden.filter(k=>f.t.a[k]>0).map(k=>`<div>${k}: ${fmt(_proaVal(f.t.a[k],f.t),1)} (${fmt(f.t.a[k],0)} DDD)</div>`).join('')}<div style="font-weight:700;margin-top:3px;">Total: ${fmt(tv,1)} ${_proaUnidad==='dp1000'?'/1,000 días pac.':'/100 camas'}</div><div style="color:#94a3b8;font-size:.66rem;">Días paciente: ${fmt(f.t.dp,0)}</div>`);
-    return `<div data-tipid="${tid}" style="display:flex;flex-direction:column;align-items:center;gap:4px;flex:1;min-width:46px;"><div style="font-size:.66rem;font-weight:700;color:#000;">${fmt(tv,1)}</div><div style="height:130px;width:100%;display:flex;flex-direction:column;justify-content:flex-end;max-width:44px;border-radius:5px 5px 0 0;overflow:hidden;">${seg}</div><div style="font-size:.64rem;color:#000;font-weight:700;">${mesNombre(f.m)}</div></div>`;
+    if(!f.t) return `<div style="display:flex;flex-direction:column;align-items:center;gap:4px;flex:1;min-width:46px;"><div style="font-size:.64rem;color:#94a3b8;">—</div><div style="height:130px;width:100%;"></div><div style="font-size:.64rem;color:#000;font-weight:700;">${mesNombre(f.m,false)}</div></div>`;
+    const tv=_proaVal(totMes(f),f.t)||0;
+    const seg=keys.filter(k=>sv(f,k)>0).map(k=>`<div style="height:${((_proaVal(sv(f,k),f.t)||0)/maxV*130).toFixed(1)}px;background:${colorDe(k)};"></div>`).reverse().join('');
+    const tid=registerTip(`<div style="font-weight:700;">${mesNombre(f.m,true)} · ${selTxt}</div>${keys.filter(k=>sv(f,k)>0).map(k=>`<div><span style="color:${colorDe(k)};">■</span> ${k}: ${fmt(_proaVal(sv(f,k),f.t),1)} (${fmt(sv(f,k),0)} DDD)</div>`).join('')}<div style="font-weight:700;margin-top:3px;">Total: ${fmt(tv,1)} ${unidCorta}</div><div style="color:#94a3b8;font-size:.66rem;">Días paciente: ${fmt(f.t.dp,0)}</div>`);
+    return `<div data-tipid="${tid}" style="display:flex;flex-direction:column;align-items:center;gap:4px;flex:1;min-width:46px;"><div style="font-size:.66rem;font-weight:700;color:#000;">${fmt(tv,1)}</div><div style="height:130px;width:100%;display:flex;flex-direction:column;justify-content:flex-end;max-width:44px;border-radius:5px 5px 0 0;overflow:hidden;">${seg}</div><div style="font-size:.64rem;color:#000;font-weight:700;">${mesNombre(f.m,false)}</div></div>`;
   }).join('');
-  const leyenda=orden.slice(0,3).map(k=>`<span style="display:inline-flex;align-items:center;gap:5px;font-size:.68rem;color:#000;"><span style="width:10px;height:10px;border-radius:2px;background:${AWARE_COLORS[k]};display:inline-block;"></span>${k}</span>`).join('');
-  // Tendencia
+  const leyenda=keys.map(k=>`<span style="display:inline-flex;align-items:center;gap:5px;font-size:.68rem;color:#000;"><span style="width:10px;height:10px;border-radius:2px;background:${colorDe(k)};display:inline-block;"></span>${k}</span>`).join('');
+  // Tendencia: total + (AWaRe: los 3 grupos · otros: los 6 mayores)
   let tend='';
   if(conDato.length>1){
     const idx={}; filas.forEach((f,i)=>{ idx[f.m]=i; });
-    const serie=(k,color)=>({name:k,color,pts:conDato.filter(f=>f.t.a[k]!=null).map(f=>{ const v=_proaVal(f.t.a[k],f.t)||0; return {i:idx[f.m],v,tip:`<div style="font-weight:700;">${k} · ${mesNombre(f.m,true)}</div><div>${fmt(v,1)} ${_proaUnidad==='dp1000'?'/1,000 días pac.':'/100 camas'}</div>`}; })});
-    const ser=[{name:'Total',color:'#0f172a',pts:conDato.map((f,j)=>({i:idx[f.m],v:vals[j],tip:`<div style="font-weight:700;">Total · ${mesNombre(f.m,true)}</div><div>${fmt(vals[j],1)} ${_proaUnidad==='dp1000'?'/1,000 días pac.':'/100 camas'}</div>`}))},
-      serie('Access',AWARE_COLORS.Access),serie('Watch',AWARE_COLORS.Watch),serie('Reserve',AWARE_COLORS.Reserve)].filter(s=>s.pts.length);
-    const yMax=Math.max(...vals,1);
-    tend=`<div style="margin-top:12px;"><div style="font-size:.8rem;font-weight:800;color:#0f172a;margin-bottom:4px;">📈 Tendencia mensual (${unidTxt})</div>${ckLine({H:180,minPx:56,xLabels:filas.map(f=>mesNombre(f.m)),yMax,yTicks:[0,.25,.5,.75,1].map(f=>Math.round(yMax*f*10)/10),series:ser})}</div>`;
+    const serie=(k,color)=>({name:k,color,pts:conDato.filter(f=>sv(f,k)>0||dim==='aware').map(f=>{ const v=_proaVal(sv(f,k),f.t)||0; return {i:idx[f.m],v,tip:`<div style="font-weight:700;">${k} · ${mesNombre(f.m,true)}</div><div>${fmt(v,1)} ${unidCorta}</div>`}; })});
+    const lineKeys=dim==='aware'?keys.filter(k=>k!=='Sin clasificar'):keys.filter(k=>k!=='Otros').slice(0,6);
+    const ser=[{name:'Total',color:'#0f172a',pts:conDato.map((f,j)=>({i:idx[f.m],v:vals[j],tip:`<div style="font-weight:700;">Total · ${mesNombre(f.m,true)}</div><div>${fmt(vals[j],1)} ${unidCorta}</div>`}))}].concat(lineKeys.map(k=>serie(k,colorDe(k)))).filter(s=>s.pts.length);
+    const yMax=Math.max(...ser.flatMap(s=>s.pts.map(p=>p.v)),1);
+    const leyT=`<span style="display:inline-flex;align-items:center;gap:5px;font-size:.68rem;color:#000;"><span style="width:10px;height:3px;background:#0f172a;display:inline-block;"></span>Total</span>`+lineKeys.map(k=>`<span style="display:inline-flex;align-items:center;gap:5px;font-size:.68rem;color:#000;"><span style="width:10px;height:3px;background:${colorDe(k)};display:inline-block;"></span>${k}</span>`).join('');
+    tend=`<div style="margin-top:12px;"><div style="font-size:.8rem;font-weight:800;color:#0f172a;margin-bottom:4px;">Tendencia mensual (${unidTxt}) · por ${dimTxt}</div><div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:4px;">${leyT}</div>${ckLine({H:180,minPx:56,xLabels:filas.map(f=>mesNombre(f.m,false)),yMax,yTicks:[0,.25,.5,.75,1].map(f=>Math.round(yMax*f*10)/10),series:ser})}</div>`;
   }
   // Tabla
-  const tabla=`<div style="overflow-x:auto;margin-top:12px;"><table style="width:100%;border-collapse:collapse;font-size:.74rem;color:#000;">
-    <thead><tr style="background:#f1f5f9;"><th style="text-align:left;padding:6px 8px;">Mes</th><th style="padding:6px 8px;text-align:right;">Access</th><th style="padding:6px 8px;text-align:right;">Watch</th><th style="padding:6px 8px;text-align:right;">Reserve</th><th style="padding:6px 8px;text-align:right;">ΣDDD</th><th style="padding:6px 8px;text-align:right;">Días-paciente</th><th style="padding:6px 8px;text-align:right;">Camas</th><th style="padding:6px 8px;text-align:right;">${unidTxt}</th></tr></thead><tbody>
-    ${filas.map(f=>{ if(!f.t) return `<tr><td style="padding:5px 8px;font-weight:700;">${mesNombre(f.m,true)}</td><td colspan="7" style="padding:5px 8px;color:#94a3b8;">Sin datos para esta selección</td></tr>`;
-      const s=Object.values(f.t.a).reduce((x,v)=>x+v,0);
-      return `<tr style="border-top:1px solid #e2e8f0;"><td style="padding:5px 8px;font-weight:700;">${mesNombre(f.m,true)}</td><td style="padding:5px 8px;text-align:right;">${fmt(f.t.a.Access||0,0)}</td><td style="padding:5px 8px;text-align:right;">${fmt(f.t.a.Watch||0,0)}</td><td style="padding:5px 8px;text-align:right;">${fmt(f.t.a.Reserve||0,0)}</td><td style="padding:5px 8px;text-align:right;font-weight:700;">${fmt(s,0)}</td><td style="padding:5px 8px;text-align:right;">${fmt(f.t.dp,0)}</td><td style="padding:5px 8px;text-align:right;">${fmt(f.t.camas,0)}</td><td style="padding:5px 8px;text-align:right;font-weight:800;">${fmt(_proaVal(s,f.t),1)}</td></tr>`; }).join('')}
+  const th=(x,al)=>`<th style="padding:6px 8px;text-align:${al||'right'};">${x}</th>`;
+  let tabla;
+  if(dim==='aware'){
+    tabla=`<div style="overflow-x:auto;margin-top:12px;"><table style="width:100%;border-collapse:collapse;font-size:.74rem;color:#000;">
+    <thead><tr style="background:#f1f5f9;">${th('Mes','left')}${th('Access')}${th('Watch')}${th('Reserve')}${th('ΣDDD')}${th('Días-paciente')}${th('Camas')}${th(unidTxt)}</tr></thead><tbody>
+    ${filas.map(f=>{ const o=`<td data-ord="${f.m.replace('-','')}" style="padding:5px 8px;font-weight:700;">${mesNombre(f.m,true)}</td>`;
+      if(!f.t) return `<tr>${o}<td colspan="7" style="padding:5px 8px;color:#94a3b8;">Sin datos para esta selección</td></tr>`;
+      const s=totMes(f);
+      return `<tr style="border-top:1px solid #e2e8f0;">${o}<td style="padding:5px 8px;text-align:right;">${fmt(f.s.Access||0,0)}</td><td style="padding:5px 8px;text-align:right;">${fmt(f.s.Watch||0,0)}</td><td style="padding:5px 8px;text-align:right;">${fmt(f.s.Reserve||0,0)}</td><td style="padding:5px 8px;text-align:right;font-weight:700;">${fmt(s,0)}</td><td style="padding:5px 8px;text-align:right;">${fmt(f.t.dp,0)}</td><td style="padding:5px 8px;text-align:right;">${fmt(f.t.camas,0)}</td><td style="padding:5px 8px;text-align:right;font-weight:800;">${fmt(_proaVal(s,f.t),1)}</td></tr>`; }).join('')}
     </tbody></table></div>`;
+  }else{
+    // Filas = grupo / antibiótico · columnas = meses (en la unidad elegida) + total del rango
+    const totKey=k=>{ let d=0; conDato.forEach(f=>{ d+=sv(f,k); }); return _proaVal(d,tot); };
+    tabla=`<div style="overflow-x:auto;margin-top:12px;"><table style="width:100%;border-collapse:collapse;font-size:.74rem;color:#000;">
+    <thead><tr style="background:#f1f5f9;">${th(dim==='grupo'?'Grupo farmacológico':'Antibiótico','left')}${filas.map(f=>th(mesNombre(f.m,false))).join('')}${th('Rango completo')}</tr></thead><tbody>
+    ${keys.map(k=>`<tr style="border-top:1px solid #e2e8f0;"><td style="padding:5px 8px;font-weight:700;"><span style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${colorDe(k)};margin-right:6px;"></span>${k}</td>${filas.map(f=>`<td style="padding:5px 8px;text-align:right;">${f.t?fmt(_proaVal(sv(f,k),f.t),1):'—'}</td>`).join('')}<td style="padding:5px 8px;text-align:right;font-weight:800;">${fmt(totKey(k),1)}</td></tr>`).join('')}
+    <tr style="border-top:1.5px solid #cbd5e1;"><td style="padding:5px 8px;font-weight:800;">Total</td>${filas.map(f=>`<td style="padding:5px 8px;text-align:right;font-weight:800;">${f.t?fmt(_proaVal(totMes(f),f.t),1):'—'}</td>`).join('')}<td style="padding:5px 8px;text-align:right;font-weight:800;">${fmt(valTot,1)}</td></tr>
+    </tbody></table></div>`;
+  }
   const viaTxt={endovenoso:'Endovenoso',oral:'Oral',ambos:'Endovenoso y oral'}[_consumoFiltroVia]||_consumoFiltroVia;
   const tipoTxt={individual:'Individual',colectiva:'Colectiva',ambas:'Individual y colectiva'}[_consumoFiltroTipo]||_consumoFiltroTipo;
-  const aviso=_proaEsp.length?`<div style="font-size:.68rem;color:#92400e;background:#fef3c7;border-radius:8px;padding:6px 10px;margin-top:8px;line-height:1.5;">⚠️ <b>Estimación por especialidad:</b> la receta registra la especialidad del médico que prescribe, no el servicio donde está el paciente. El DDD de la especialidad = piezas recetadas por esa especialidad × factor DDD÷pieza del hospital en cada mes; los días-paciente vienen del servicio equivalente en PARTE II.</div>`:'';
-  return `<div id="proa-panel" style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:14px;padding:16px 18px;margin-bottom:14px;color:#000;">
-    <div style="font-size:.95rem;font-weight:800;color:#14532d;">🎯 PROA-08 · Consumo mensual de antimicrobianos por grupo AWaRe</div>
-    <div style="font-size:.74rem;color:#334155;line-height:1.55;margin:4px 0 10px;">Aquí se ve cuánto antimicrobiano se consumió cada mes, separado en <b>Access</b>, <b>Watch</b> y <b>Reserve</b>, para todo el hospital o para una o varias especialidades (por ejemplo Pediatría). Los datos salen de Recetas surtidas + CONSABI (DDD) y de PARTE II (días-paciente y camas). Con los filtros de abajo eliges especialidad, unidad y meses.</div>
-    <div style="display:flex;flex-direction:column;gap:8px;">${espChips}${unidad}${rango}</div>
-    <div style="font-size:.66rem;color:#475569;margin-top:8px;">Mostrando: <b>${selTxt}</b> · Vía: <b>${viaTxt}</b> · Receta: <b>${tipoTxt}</b> <span style="color:#94a3b8;">(la vía y el tipo de receta se cambian en los filtros de más abajo)</span></div>
-    ${aviso}
+  const awTxt=_consumoAwareFilter&&_consumoAwareFilter.size?[..._consumoAwareFilter].join(' + '):'Todos';
+  const hospTxt=_consumoHospital==='DELEGACIONAL'?'OOAD Tlaxcala (Delegación)':getHospitalDisplayName(_consumoHospital);
+  const fuentes=`<div style="font-size:.68rem;color:#334155;background:#fff;border:1px solid #bbf7d0;border-radius:8px;padding:7px 11px;margin-top:8px;line-height:1.6;"><b>Fuentes:</b> consumo (piezas surtidas) y clasificación AWaRe → <b>Plantilla de Recetas</b> · DDD (dosis diaria definida) → <b>método OMS/ATC</b>, calculado sobre esas recetas · días-paciente y camas → <b>PARTE II</b>.${_proaEsp.length?' · Especialidad → la que registra el médico que prescribe en la receta.':''}</div>`;
+  return `<div id="proa-panel" style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:14px;padding:16px 18px;margin-top:14px;margin-bottom:14px;color:#000;">
+    <div style="font-size:.95rem;font-weight:800;color:#14532d;">PROA-08 · Consumo mensual de antimicrobianos</div>
+    <div style="font-size:.74rem;color:#334155;line-height:1.55;margin:4px 0 10px;">Aquí ves cuánto antimicrobiano se consumió <b>cada mes</b>, para todo el hospital o para una o varias especialidades (por ejemplo Pediatría), separado por <b>grupo AWaRe</b>, por <b>grupo farmacológico</b> o por <b>antibiótico</b>. Obedece el hospital, la Vía, el tipo de Receta y el AWaRe que elegiste arriba; con los filtros de este recuadro eliges especialidad, forma de verlo, unidad y meses.</div>
+    <div style="display:flex;flex-direction:column;gap:8px;">${espChips}${verPor}${unidad}${rango}</div>
+    <div style="font-size:.66rem;color:#475569;margin-top:8px;">Mostrando: <b>${hospTxt}</b> · <b>${selTxt}</b> · Vía: <b>${viaTxt}</b> · Receta: <b>${tipoTxt}</b> · AWaRe: <b>${awTxt}</b></div>
+    ${fuentes}
     ${conDato.length?kpis:'<div style="padding:16px;color:#64748b;font-size:.78rem;">Sin datos para esta selección en los meses elegidos.</div>'}
-    ${conDato.length?`<div style="font-size:.8rem;font-weight:800;color:#0f172a;">📊 ${unidTxt}, por mes y grupo AWaRe</div><div style="display:flex;gap:12px;margin:4px 0 6px;flex-wrap:wrap;">${leyenda}</div><div style="display:flex;align-items:flex-end;gap:8px;overflow-x:auto;padding-bottom:4px;">${barras}</div>${tend}${tabla}`:''}
-    <div style="font-size:.68rem;color:#475569;margin-top:10px;line-height:1.5;">🧪 <b>DOT (días de terapia):</b> no se calcula aquí. Lo reporta la UCIN con sus propios registros (total, carbapenémicos, cefalosporinas de 3ª, vancomicina y antifúngicos) porque las recetas surtidas no indican cuántos días recibió cada paciente. PROA-08 queda como cumplimiento <b>parcial</b> hasta contar con ese reporte.</div>
+    ${conDato.length?`<div style="font-size:.8rem;font-weight:800;color:#0f172a;">${unidTxt}, por mes y ${dimTxt}</div><div style="display:flex;gap:12px;margin:4px 0 6px;flex-wrap:wrap;">${leyenda}</div><div style="display:flex;align-items:flex-end;gap:8px;overflow-x:auto;padding-bottom:4px;">${barras}</div>${tend}${tabla}`:''}
   </div>`;
 }
 function _proaPrepend(){
   const inner=document.getElementById('consumo-inner'); if(!inner) return;
-  inner.querySelectorAll(':scope > #proa-panel').forEach(e=>e.remove());
+  inner.querySelectorAll('#proa-panel').forEach(e=>e.remove());
   const tmp=document.createElement('div'); tmp.innerHTML=_proaPanelHtml();
   const p=tmp.firstElementChild; if(!p) return;
-  const intro=inner.querySelector(':scope > details[data-intro]');
-  if(intro) intro.insertAdjacentElement('afterend',p); else inner.insertBefore(p,inner.firstChild);
+  const ref=inner.querySelector('#ddd-aware-block');       // cuadro de clasificación AWaRe (🌐 …)
+  if(ref) ref.insertAdjacentElement('afterend',p);
+  else{ const intro=inner.querySelector(':scope > details[data-intro]'); if(intro) intro.insertAdjacentElement('afterend',p); else inner.insertBefore(p,inner.firstChild); }
 }
 
 function renderConsumoDDD(){ const _r=renderConsumoDDDBase.apply(this,arguments); _consumoIntroPrepend('ddd'); try{ _proaPrepend(); }catch(e){ console.warn('PROA-08',e); } _consumoOrdenInit('ddd'); return _r; }
@@ -6128,7 +6165,7 @@ function renderConsumoDDDBase(){
       </table>
 `;
 
-      ooadHtml=`<div style="background:linear-gradient(135deg,#f0f9ff,#eff6ff);border:1px solid #bfdbfe;border-radius:14px;padding:16px 18px;">
+      ooadHtml=`<div id="ddd-aware-block" style="background:linear-gradient(135deg,#f0f9ff,#eff6ff);border:1px solid #bfdbfe;border-radius:14px;padding:16px 18px;">
         <div style="font-size:.85rem;font-weight:800;color:#1e293b;margin-bottom:2px;">🌐 ${tituloActivo} · ${etq}</div>
         <div style="font-size:.68rem;color:#64748b;margin-bottom:12px;">${selValido?`Datos de ${tituloActivo} (vía: ${_viaTextoFiltro()} · ${_tipoTextoFiltro()}).`:`Los 3 hospitales sumados, mismo filtro que arriba (vía: ${_viaTextoFiltro()} · ${_tipoTextoFiltro()}). Con Endovenoso + recetas Individual+Colectiva replica la hoja "Sin AB orales CONCENTRADO OOAD" de CONSABI.`}${multi?` Suma de ${msC.length} meses.`:''} ΣDDD: <b>${ddSumActivo.toLocaleString('es-MX',{maximumFractionDigits:1})}</b>.</div>
         <div style="display:flex;align-items:center;gap:16px;">
