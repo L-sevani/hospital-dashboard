@@ -753,7 +753,7 @@ div[style*="position:fixed"][style*="z-index:9999"]{border-radius:12px!important
 <div id="sec-avanzado" class="section adv-wrapper">
 
   <div class="adv-tabrow">
-    <div id="adv-tab-multi" class="adv-tab active" onclick="setAdvTab('multi',this)">📅 Multi-Período</div>
+    <div id="adv-tab-multi" class="adv-tab active" onclick="setAdvTab('multi',this)">📅 Multi-Periodo</div>
     <div id="adv-tab-abx" class="adv-tab" onclick="setAdvTab('abx',this)">💊 Por Antibiótico</div>
     <div id="adv-tab-drill" class="adv-tab" onclick="setAdvTab('drill',this)">🔍 Análisis Detallado</div>
     <span id="adv-hint" class="adv-hint">Selecciona períodos para el Grupo A y Grupo B</span>
@@ -3290,7 +3290,12 @@ function getSRIObjFromRaw(raw,key){
 }
 function buildAdvHospitalSelector(){
   const box=document.getElementById('adv-hosp-select'); if(!box) return;
-  const hs=((RAW.hospitales&&RAW.hospitales.length)?RAW.hospitales:[activeHospital]).filter(h=>h!=='OOAD TLAXCALA');
+  // OOAD TLAXCALA (suma de los 3 hospitales) se muestra a la izquierda de Ambulatorios
+  let hs=((RAW.hospitales&&RAW.hospitales.length)?RAW.hospitales:[activeHospital]).slice();
+  const _esAmb=h=>['AMBULATORIOS TLAXCALA','DELEGACION TLAXCALA','AMBULATORIOS'].includes(h);
+  const _hayOoad=hs.includes('OOAD TLAXCALA')||!!(RAW._derivedByHospital&&RAW._derivedByHospital['OOAD TLAXCALA'])||!!(RAW.data&&RAW.data['OOAD TLAXCALA']);
+  hs=hs.filter(h=>h!=='OOAD TLAXCALA');
+  if(_hayOoad){ const i=hs.findIndex(_esAmb); if(i>=0) hs.splice(i,0,'OOAD TLAXCALA'); else hs.push('OOAD TLAXCALA'); }
   const prev=[...box.querySelectorAll('input:checked')].map(i=>i.value);
   box.innerHTML='<span style="font-size:.72rem;color:#64748b;font-weight:700;text-transform:uppercase;">Hospitales:</span>';
   hs.forEach(h=>{
@@ -8307,7 +8312,7 @@ function _ddModelo(){
   const sec=[]; const pctAcc=d.por_aware_pct.Access||0;
   // 1) Indicadores
   const d100=_ddd100CamasFiltrado(d), dTot=_dddFiltrado(d);
-  const kfilas=[['DDD / 100 camas',d100],['ΣDDD total',dTot],['Días paciente',d.dias_paciente],['Camas censables (promedio)',d.camas],['% Access (meta OMS ≥ 70%)',pctAcc]];
+  const kfilas=[['DDD / 100 camas',d100],['ΣDDD total',dTot],['Días paciente',d.dias_paciente||null],['Camas censables (promedio)',d.camas],['% Access (meta OMS ≥ 70%)',pctAcc]];
   if(d.ocupacion!=null) kfilas.push(['Ocupación hospitalaria',d.ocupacion]);
   sec.push({id:'Indicadores',t:'Indicadores clave',nota:'DDD = Dosis Diaria Definida (OMS, sistema ATC/DDD). DDD/100 camas = ΣDDD ÷ camas × 100 (con varios meses, promedio mensual).',
     cols:[{h:'Indicador',f:'t'},{h:'Valor',f:'n1'}],filas:kfilas.map(r=>[r[0],r[1]]),fmtFila:r=>r[0].startsWith('Días')||r[0].startsWith('ΣDDD')?'n0':(r[0].startsWith('%')||r[0].startsWith('Ocup')?'%':'n1')});
@@ -8358,7 +8363,7 @@ function _ddModelo(){
     const filasM=meses.map(x=>({m:x,t:_proaMes(x,_proaEsp)})).filter(f=>f.t);
     if(filasM.length){
       const uTxt=_proaUnidad==='dp1000'?'DDD por 1,000 días-paciente':'DDD por 100 camas';
-      const fila=(rot,t)=>{ const a=_proaSeries(t,'aware'); const q=_proaSum(a); return [rot,a.Access||0,a.Watch||0,a.Reserve||0,q,t.dp,t.camas,_proaVal(q,t),q?(a.Access||0)/q*100:null]; };
+      const fila=(rot,t)=>{ const a=_proaSeries(t,'aware'); const q=_proaSum(a); return [rot,a.Access||0,a.Watch||0,a.Reserve||0,q,t.dp||null,t.camas,t.dp||_proaUnidad!=='dp1000'?_proaVal(q,t):null,q?(a.Access||0)/q*100:null]; };
       const filas=filasM.map(f=>fila(mesNombre(f.m),f.t));
       const tot={ab:{},dp:0,camas:0}; filasM.forEach(f=>{ Object.entries(f.t.ab).forEach(([k,v])=>{ if(!tot.ab[k]) tot.ab[k]={ddd:0,aware:v.aware}; tot.ab[k].ddd+=v.ddd; }); tot.dp+=f.t.dp; tot.camas+=f.t.camas; });
       filas.push(fila('Rango completo',tot));
