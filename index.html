@@ -74,6 +74,15 @@ body{font-family:'DM Sans',sans-serif;background:#f0f2f5;color:#1a1a2e;}
 .sgtab{padding:6px 14px;border-radius:8px;font-size:.78rem;font-weight:500;cursor:pointer;border:1px solid #e2e8f0;background:#fff;color:#374151;transition:all .15s;}
 .sgtab:hover{border-color:#2563eb;color:#2563eb;}
 .sgtab.active{background:#2563eb;color:#fff;border-color:#2563eb;}
+.sgcmp-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+.sgcmp-btn{display:inline-flex;align-items:center;gap:7px;padding:6px 14px;border-radius:20px;font-size:.76rem;font-weight:700;cursor:pointer;border:1.5px solid #cbd5e1;background:#fff;color:#475569;transition:all .15s;}
+.sgcmp-btn:hover{border-color:#7c3aed;color:#7c3aed;}
+.sgcmp-btn .sgcmp-sw{width:26px;height:14px;border-radius:8px;background:#cbd5e1;position:relative;transition:background .15s;flex:none;}
+.sgcmp-btn .sgcmp-sw::after{content:'';position:absolute;top:2px;left:2px;width:10px;height:10px;border-radius:50%;background:#fff;transition:left .15s;}
+.sgcmp-btn.on{background:#f5f3ff;border-color:#7c3aed;color:#6d28d9;}
+.sgcmp-btn.on .sgcmp-sw{background:#7c3aed;}
+.sgcmp-btn.on .sgcmp-sw::after{left:14px;}
+.sgcmp-hint{font-size:.7rem;color:#64748b;}
 
 .ccard{background:#fff;border-radius:12px;border:1px solid #e2e8f0;padding:22px;box-shadow:0 1px 3px rgba(0,0,0,.04);}
 .ccard h2{font-family:'DM Serif Display',serif;font-size:1.05rem;color:#1a1a2e;margin-bottom:16px;}
@@ -1469,6 +1478,7 @@ const PALETTE=['#2563eb','#16a34a','#dc2626','#d97706','#7c3aed','#0891b2','#be1
 
 let mode='mes', p1='TODOS', p2=null, activeFilter='todos';
 let activeSection='hospital', activeSg={}, activeFreqTab=0;
+let cmpSg={servicio:false,infeccion:false,cultivo:false,micro:false}; // modo comparar subgrupos (Por servicio/infección/cultivo/microorganismo)
 
 // Estado de período independiente por pestaña
 const _TAB_PERIODS={
@@ -2156,13 +2166,13 @@ function buildSRIMultiChart(datasets, cid){
     const {tag,name,cls=''}=awareTag(lbl(meta));
     const tagStr=tag?`<span class="atag ${cls}">(${tag})</span>`:'';
     let totalN=0;
-    datasets.forEach(({rows,label},hi)=>{
+    datasets.forEach(({rows,label,short},hi)=>{
       const d=(rows||[]).find(r=>r.a===meta.a);
       const x=xGroup+hi*(BW+GAP_BAR);
       const hc=HCOLORS[hi]||'#374151';
       // Short label from hospital name
       const rawLabel=label.replace(/[\u{1F000}-\u{1FFFF}]|[\u2600-\u27FF]|\uD83C[\uDF00-\uDFFF]|\uD83D[\uDC00-\uDE4F]/gu,'').trim();
-      const shortLabel=rawLabel==='Ambulatorios · NO IAAS'?'Ambulatorio':rawLabel.replace(/No\.\s*/,'').replace(/\s*·.*$/,'').trim().substring(0,14);
+      const shortLabel=short||(rawLabel==='Ambulatorios · NO IAAS'?'Ambulatorio':rawLabel.replace(/No\.\s*/,'').replace(/\s*·.*$/,'').trim().substring(0,14));
       if(!d||!d.t){
         // Sin datos: barra gris, sin nombre
         h+=`<div style="position:absolute;left:${x}px;top:${PADTOP}px;width:${BW}px;height:${CH}px;background:#f3f4f6;border-radius:2px;opacity:.4;"></div>`;
@@ -2637,9 +2647,18 @@ function renderSg(section){
   if(sgsEl){
     const persistedQuery=(sgsEl.dataset.q||'').trim().toLowerCase();
     const showSearch = section === 'micro';
-    sgsEl.innerHTML = showSearch
+    const _cmpOn=!!cmpSg[section];
+    const _cmpBar=`<div class="sgcmp-row"><button type="button" class="sgcmp-btn${_cmpOn?' on':''}" id="sgcmp-${section}" title="Comparar varios subgrupos en una sola gráfica"><span class="sgcmp-sw"></span>⚖️ Comparar</button>${_cmpOn?'<span class="sgcmp-hint">Modo comparar activo: clic en cada subgrupo para sumarlo o quitarlo de la gráfica.</span>':''}</div>`;
+    sgsEl.innerHTML = _cmpBar + (showSearch
       ? `<div class="sgtools"><input class="sgsearch" id="sgsearch-${section}" type="search" placeholder="Buscar subgrupo..." value="${persistedQuery}"><span class="sgcount" id="sgcount-${section}"></span></div><div class="sgchiplist" id="sglist-${section}"></div>`
-      : `<div class="sgchiplist" id="sglist-${section}"></div>`;
+      : `<div class="sgchiplist" id="sglist-${section}"></div>`);
+    const _cmpBtn=document.getElementById('sgcmp-'+section);
+    if(_cmpBtn) _cmpBtn.onclick=()=>{
+      cmpSg[section]=!cmpSg[section];
+      // Al apagar vuelve a la vista normal con un solo subgrupo
+      if(!cmpSg[section] && (activeSg[section]||[]).length>1) activeSg[section]=[activeSg[section][0]];
+      renderSg(section);
+    };
     const input=document.getElementById('sgsearch-'+section);
     const list=document.getElementById('sglist-'+section);
     const count=document.getElementById('sgcount-'+section);
@@ -2656,6 +2675,15 @@ function renderSg(section){
         t.className='sgtab'+(selectedSgs.includes(s)?' active':'');
         t.textContent=sgName(s);
         t.onclick=()=>{
+          if(cmpSg[section]){
+            // Modo comparar: clic suma o quita el subgrupo
+            const cur=(activeSg[section]||[]).slice();
+            const ix=cur.indexOf(s);
+            if(ix>=0) cur.splice(ix,1); else cur.push(s);
+            activeSg[section]=cur;
+            renderSg(section);
+            return;
+          }
           // Clic reemplaza la selección — solo muestra el subgrupo clicado
           if((activeSg[section]||[]).includes(s) && (activeSg[section]||[]).length===1){
             activeSg[section]=[];  // deseleccionar si ya era el único activo
@@ -2685,6 +2713,22 @@ function renderSg(section){
   }
 
   const sectionLabel={servicio:'servicio',infeccion:'tipo de infección',cultivo:'cultivo',micro:'microorganismo'}[section]||section;
+  if(cmpSg[section]){
+    // ── Modo comparar: una sola gráfica con las barras de cada subgrupo seleccionado ──
+    const datasets=selectedSgs.map(sg=>({label:sgName(sg),short:sgName(sg),rows:sriForPeriod((raw.data||{})[sg],p1)||[]})).filter(d=>d.rows.length);
+    const titulo=selectedSgs.length>1?`Comparación por ${sectionLabel}: ${selectedSgs.map(sgName).join(' vs ')}`:`Perfil de sensibilidad y resistencia en ${sectionLabel}: ${sgName(selectedSgs[0])}`;
+    const aviso=selectedSgs.length<2?`<div style="margin-top:6px;font-size:.76rem;color:#7c3aed;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:8px;padding:7px 10px;">Selecciona otro ${sectionLabel} para compararlo contra este.</div>`:'';
+    const avisoP2=p2?`<div style="margin-top:6px;font-size:.72rem;color:#92400e;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:6px 10px;">En modo comparar se muestra solo el período principal (${fmtP(p1)}).</div>`:'';
+    bodyEl.innerHTML=`<div class="ccard"><h2>${titulo}</h2><div id="csgcmp-${section}"></div>${aviso}${avisoP2}</div>`+
+      selectedSgs.map((sg,idx)=>`<div class="ccard"><h2 style="font-size:.9rem;">Resumen · ${sgName(sg)}</h2><div id="tsg-${section}-${idx}" style="font-size:.82rem;line-height:1.75;color:#374151;border-left:4px solid #2563eb;padding-left:18px;"></div></div>`).join('');
+    if(datasets.length) buildSRIMultiChart(datasets,'csgcmp-'+section);
+    else document.getElementById('csgcmp-'+section).innerHTML='<div class="nodata-box">⚠️ Sin registros para los subgrupos elegidos en este período.</div>';
+    selectedSgs.forEach((sg,idx)=>{
+      const tx=document.getElementById(`tsg-${section}-${idx}`);
+      if(tx) tx.innerHTML=buildNarrativeHtml(sriForPeriod((raw.data||{})[sg],p1)||[], sgName(sg));
+    });
+    return;
+  }
   bodyEl.innerHTML=selectedSgs.map((sg,idx)=>`<div class="ccard"><h2>Perfil de sensibilidad y resistencia en ${sectionLabel}: ${sgName(sg)}</h2><div id="csg-${section}-${idx}"></div><div id="tsg-${section}-${idx}" style="margin-top:14px;font-size:.82rem;line-height:1.75;color:#374151;border-left:4px solid #2563eb;padding-left:18px;"></div></div>`).join('');
   selectedSgs.forEach((sg,idx)=>{
     const cid=`csg-${section}-${idx}`;
