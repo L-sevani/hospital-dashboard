@@ -292,7 +292,10 @@ body.sy-enter .section.active>*{animation:syUp .28s .55s cubic-bezier(.2,.7,.2,1
 
 .sy2-bottom{display:grid;grid-template-columns:1fr;gap:20px;align-items:center;margin-top:24px;}
 @media(min-width:768px){.sy2-bottom{grid-template-columns:repeat(3,1fr);gap:24px;margin-top:32px;}}
-.sy2-c1{display:flex;align-items:center;justify-content:center;}
+.sy2-c1{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;}
+.sy2-c1 p.sy2-autor{width:100%;max-width:260px;text-align:center;margin:0;padding-top:10px;border-top:1px solid rgba(255,255,255,.22);font-size:11.5px;line-height:1.5;color:rgba(255,255,255,.72);}
+.sy2-autor b{display:block;color:#fff;font-size:13px;font-weight:700;letter-spacing:.01em;}
+@media(min-width:768px){.sy2-c1{align-items:flex-end;}.sy2-c1 p.sy2-autor{text-align:left;margin-left:auto;}}
 @media(min-width:768px){.sy2-c1{justify-content:flex-end;}}
 .sy2-c1 p{color:#fff;font-size:14px;line-height:1.625;max-width:260px;text-align:center;margin:0;}
 @media(min-width:768px){.sy2-c1 p{text-align:left;margin-left:auto;}}
@@ -671,6 +674,7 @@ div[style*="position:fixed"][style*="z-index:9999"]{border-radius:12px!important
       <div class="sy2-bottom">
         <div class="sy2-c1 sy2-stagger" style="animation-delay:.7s">
           <p>Cada cultivo cuenta: del laboratorio al perfil de resistencia de los hospitales del IMSS en Tlaxcala.</p>
+          <p class="sy2-autor"><b>Mtro. Eduardo Varela Jiménez</b>Ing. en Sistemas Computacionales</p>
         </div>
         <div class="sy2-c2 sy2-stagger" style="animation-delay:.85s">
           <span class="sy2-stage-title" id="sy-stage-t">Siembra en placa</span>
