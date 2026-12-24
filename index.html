@@ -6727,10 +6727,19 @@ function _abSriValores(dim,anio,soloIaas){
 // Número de recetas (recetas_abasto_data.json) de unas claves, en los meses elegidos y un grupo de unidades
 function _abRecetas(claves,meses,grupos){
   if(!RECETAS_ABASTO||!RECETAS_ABASTO.recetas) return null;
-  let ind=0,col=0;
+  let ind=0,col=0,pzI=0,pzC=0,sus=0,neg=0,otro=0,conPz=false;
   meses.forEach(m=>{ const mm=RECETAS_ABASTO.recetas[m]; if(!mm) return;
-    claves.forEach(c=>{ const g=mm[c]; if(!g) return; grupos.forEach(h=>{ const v=g[h]; if(v){ ind+=v[0]||0; col+=v[1]||0; } }); }); });
-  return {ind,col,tot:ind+col};
+    claves.forEach(c=>{ const g=mm[c]; if(!g) return; grupos.forEach(h=>{ const v=g[h]; if(!v) return;
+      ind+=v[0]||0; col+=v[1]||0;
+      if(v.length>2){ conPz=true; pzI+=v[2]||0; pzC+=v[3]||0; sus+=v[4]||0; neg+=v[5]||0; otro+=v[6]||0; } }); }); });
+  // pz = piezas SURTIDAS (estatus ATENDIDA); sustituto y negado se informan aparte y no se suman
+  return {ind,col,tot:ind+col,conPz,pzI,pzC,pz:pzI+pzC,sus,neg,otro};
+}
+function _abSurtidoCelda(rec){
+  const fm=n=>Math.round(n).toLocaleString('es-MX');
+  if(!rec||!rec.conPz) return `<td data-ord="" style="text-align:right;padding:6px 10px;color:#9ca3af;" title="Sin datos de piezas (vuelve a generar recetas_abasto_data.json con consumo_desde_aware.py)">—</td>`;
+  const tip=`Piezas surtidas en recetas (estatus ATENDIDA): ${fm(rec.pz)} (individual ${fm(rec.pzI)} · colectiva ${fm(rec.pzC)}). No incluidas: sustituto ${fm(rec.sus)} · negado ${fm(rec.neg)}${rec.otro?` · otro estatus ${fm(rec.otro)}`:''}`;
+  return `<td data-ord="${rec.pz}" title="${tip}" style="text-align:right;padding:6px 10px;color:#1e3a8a;font-weight:700;">${fm(rec.pz)}</td>`;
 }
 function _abSriCelda(r,rec,vacio){
   const td='text-align:center;padding:6px 8px;';
@@ -6997,28 +7006,25 @@ function renderAbastoBase(){
   const dRows=Object.values(dMap).filter(x=>(x.rec>0||x.rem>0||(x.aware==='Reserve'))&&(!_abastoGrupos||_abastoGrupos.has(grupoFarmacologico(x.nombre)))&&(!_abastoAwareTabla||_abastoAwareTabla.has(x.aware))).sort((a,b)=>((b.rec+b.rem)-(a.rec+a.rem))||a.nombre.localeCompare(b.nombre));
   // ── cruce con el antibiograma de SYRA (S/R) ──
   const _sAnios=_abSriAnios();
-  if(!_abSri.anio||!(_abSri.anio==='TODOS'||_sAnios.includes(_abSri.anio))) _abSri.anio=_sAnios.includes(String(D.anio))?String(D.anio):'TODOS';
-  if(!_AB_SRI_HOSP.some(h=>h[0]===_abSri.hosp)) _abSri.hosp='OOAD TLAXCALA';
+  _abSri.anio=_sAnios.includes(String(D.anio))?String(D.anio):'TODOS';   // el año es el del abasto; ya no hay filtro de año
+  _abSri.hosp='OOAD TLAXCALA';   // el Excel de abasto no trae unidad: todo se muestra a nivel OOAD
   const _sVals=_abSriValores(_abSri.dim,_abSri.anio), _sValsIaas=_abSriValores(_abSri.dim,_abSri.anio,true);
   if(_abSri.dim!=='todo'&&!_sVals.includes(_abSri.val)) _abSri.val=_sVals[0]||null;
   const _hAmb=_abHidAmb();
   const _mapIaas=_abSriFilas(_abSriObj(_abSri.hosp,_abSri.dim,_abSri.val),_abSri.anio);
   const _mapAmb=_hAmb?_abSriFilas(_abSriObj(_hAmb,_abSri.dim,_abSri.val),_abSri.anio):null;
-  const _sriHospNom=(_AB_SRI_HOSP.find(h=>h[0]===_abSri.hosp)||['',''])[1];
   const _sriDesglose=_abSri.dim==='todo'?'todo el hospital':(_AB_SRI_DIM[_abSri.dim]+': '+(_abSri.val?sgName(_abSri.val):'—'));
   const _esc=t=>String(t).replace(/&/g,'&amp;').replace(/"/g,'&quot;');
   const _selSt='padding:4px 8px;border-radius:8px;border:1.5px solid #cbd5e1;font-size:.7rem;color:#000;background:#fff;max-width:260px;';
   const _lab='display:flex;gap:5px;align-items:center;font-size:.68rem;color:#154f39;font-weight:700;';
   const filtroSri=`<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:2px 0 10px;padding:8px 12px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;">
     <span style="font-size:.72rem;font-weight:800;color:#154f39;">🧫 Cruzar con antibiograma (S / R):</span>
-    <label style="${_lab}">IAAS <select onchange="setAbSri('hosp',this.value)" style="${_selSt}">${_AB_SRI_HOSP.map(h=>`<option value="${_esc(h[0])}"${h[0]===_abSri.hosp?' selected':''}>${h[1]}</option>`).join('')}</select></label>
-    <label style="${_lab}">Año <select onchange="setAbSri('anio',this.value)" style="${_selSt}"><option value="TODOS"${_abSri.anio==='TODOS'?' selected':''}>Todos los años</option>${_sAnios.map(y=>`<option value="${y}"${y===_abSri.anio?' selected':''}>${y}</option>`).join('')}</select></label>
     <label style="${_lab}">Desglosar por <select onchange="setAbSri('dim',this.value)" style="${_selSt}">${Object.entries(_AB_SRI_DIM).map(([k,l])=>`<option value="${k}"${k===_abSri.dim?' selected':''}>${l}</option>`).join('')}</select></label>
     ${_abSri.dim!=='todo'?`<label style="${_lab}">${_AB_SRI_DIM[_abSri.dim]} <select onchange="setAbSri('val',this.value)" style="${_selSt}">${_sVals.length?_sVals.map(v=>`<option value="${_esc(v)}"${v===_abSri.val?' selected':''}>${sgName(v)}${_sValsIaas.includes(v)?'':' (solo ambulatorios)'}</option>`).join(''):'<option value="">Sin datos en este año</option>'}</select></label>`:''}
-    <span style="font-size:.64rem;color:#64748b;">Las columnas IAAS y Ambulatorios usan el mismo año y desglose.</span>
+    <span style="font-size:.64rem;color:#64748b;">El abasto no trae unidad, por eso todo va a nivel OOAD. IAAS y Ambulatorios usan el mismo desglose.</span>
   </div>`;
   const _sinSri='Este antibiótico no aparece en el antibiograma de esta selección';
-  const _gIaas=_abSri.hosp==='OOAD TLAXCALA'?['HGZ 1 TLAXCALA','HGZMF 2 APIZACO','HGSMF 8 TLAXCALA']:[_abSri.hosp];
+  const _gIaas=['HGZ 1 TLAXCALA','HGZMF 2 APIZACO','HGSMF 8 TLAXCALA'];
   const tabla=dRows.map(x=>{
     const dif=x.rec-x.rem, p=pct(x.rec,x.rem);
     const _kx=_abxClaveCruce(x.nombre);
@@ -7035,18 +7041,23 @@ function renderAbastoBase(){
       <td style="text-align:right;padding:6px 10px;color:#000;">${fmt(x.rem)}</td>
       <td style="text-align:right;padding:6px 10px;color:${dif<0?'#dc2626':'#000'};font-weight:700;">${dif>0?'+':''}${fmt(dif)}</td>
       <td style="text-align:right;padding:6px 10px;color:#000;">${p!=null?p+'%':'—'}</td>
+      ${_abSurtidoCelda(_rI)}
       ${_abSriCelda(_mapIaas&&_mapIaas.get(_kx),_rI,_sinSri)}
+      ${_abSurtidoCelda(_rA)}
       ${_abSriCelda(_mapAmb&&_mapAmb.get(_kx),_rA,_hAmb?_sinSri:'Sin datos de ambulatorios')}
     </tr>`;
   }).join('');
   const totRecIaas=RECETAS_ABASTO?dRows.reduce((a,x)=>a+(_abRecetas(x.claves,ms,_gIaas)||{tot:0}).tot,0):null;
+  const _conPz=RECETAS_ABASTO&&RECETAS_ABASTO.recetas&&Object.values(RECETAS_ABASTO.recetas).some(m=>Object.values(m).some(g=>Object.values(g).some(v=>v.length>2)));
+  const totPzIaas=_conPz?dRows.reduce((a,x)=>a+(_abRecetas(x.claves,ms,_gIaas)||{pz:0}).pz,0):null;
+  const totPzAmb=_conPz?dRows.reduce((a,x)=>a+(_abRecetas(x.claves,ms,['AMBULATORIOS'])||{pz:0}).pz,0):null;
   const totRecAmb=RECETAS_ABASTO?dRows.reduce((a,x)=>a+(_abRecetas(x.claves,ms,['AMBULATORIOS'])||{tot:0}).tot,0):null;
   const totTabla=dRows.reduce((o,x)=>({rec:o.rec+x.rec,rem:o.rem+x.rem}),{rec:0,rem:0});
   const grupoChips=gruposTabla.map(g=>{const act=!!_abastoGrupos&&_abastoGrupos.has(g);const c=GRUPO_COLORS[g]||'#94a3b8';return `<button onclick="toggleAbastoGrupo(${JSON.stringify(g).replace(/"/g,'&quot;')})" style="padding:4px 10px;border-radius:14px;font-size:.68rem;font-weight:700;cursor:pointer;border:1.5px solid ${c};background:${act?c:'#fff'};color:${act?'#fff':c};">${g}</button>`;}).join('');
   const awTabChip=k=>{const act=!!_abastoAwareTabla&&_abastoAwareTabla.has(k);return `<button onclick="toggleAbastoAwareTabla('${k}')" style="padding:4px 10px;border-radius:14px;font-size:.68rem;font-weight:700;cursor:pointer;border:1.5px solid ${AWARE_COLORS[k]};background:${act?AWARE_COLORS[k]:'#fff'};color:${act?'#fff':AWARE_COLORS[k]};">${k}</button>`;};
   const filtroGrupos=`<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px;"><span style="font-size:.68rem;color:#94a3b8;font-weight:700;">AWaRe:</span>${awTabChip('Access')}${awTabChip('Watch')}${awTabChip('Reserve')}<button onclick="_abastoAwareTabla=null;renderAbasto();" style="padding:4px 10px;border-radius:14px;font-size:.68rem;font-weight:700;cursor:pointer;border:1.5px solid #64748b;background:${_abastoAwareTabla?'#fff':'#64748b'};color:${_abastoAwareTabla?'#64748b':'#fff'};">Todos</button><span style="font-size:.64rem;color:#94a3b8;">Puedes marcar uno o varios.</span></div><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px;"><span style="font-size:.68rem;color:#94a3b8;font-weight:700;">Grupo:</span>${grupoChips}<button onclick="_abastoGrupos=null;renderAbasto();" style="padding:4px 10px;border-radius:14px;font-size:.68rem;font-weight:700;cursor:pointer;border:1.5px solid #64748b;background:${_abastoGrupos?'#fff':'#64748b'};color:${_abastoGrupos?'#64748b':'#fff'};">Todos</button><span style="font-size:.64rem;color:#94a3b8;">Puedes marcar uno o varios.</span></div>`;
   const th=(t,al)=>`<th style="text-align:${al||'center'};padding:7px 10px;color:#fff;">${t}</th>`;
-  const tablaHtml=card('🧾 Detalle por antibiótico'+ctx,'Suma de todas las claves (presentaciones) de cada antibiótico y vía. Se listan los que tuvieron movimiento y todos los de reserva (aunque estén en cero).',filtroGrupos+filtroSri+`<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:.74rem;min-width:1150px;"><thead><tr style="background:#154f39;">${th('Antibiótico','left')}${th('AWaRe')}${th('Grupo','left')}${th('Vía')}${th('Clave(s)','left')}${th('Recibido en almacén','right')}${th('Remitido a unidades','right')}${th('Diferencia','right')}${th('Cobertura (recibido ÷ surtido)','right')}${th('IAAS · '+_sriHospNom+'<br><span style="font-weight:500;font-size:.62rem;">% S · % R (antibiograma: '+_sriDesglose+')<br>y n.º de recetas</span>')}${th('Ambulatorios<br><span style="font-weight:500;font-size:.62rem;">% S · % R (antibiograma: '+_sriDesglose+')<br>y n.º de recetas</span>')}</tr></thead><tbody>${tabla||'<tr><td colspan="11" style="padding:14px;color:#94a3b8;text-align:center;">Sin movimiento en el filtro seleccionado.</td></tr>'}</tbody><tfoot><tr style="border-top:2px solid #154f39;font-weight:800;"><td style="padding:7px 10px;color:#154f39;" colspan="5">Total del filtro${_abastoAwareTabla?' · '+[..._abastoAwareTabla].join(' + '):''}${_abastoGrupos?' · '+[..._abastoGrupos].join(' + '):''}</td><td style="text-align:right;padding:7px 10px;color:#154f39;">${fmt(totTabla.rec)}</td><td style="text-align:right;padding:7px 10px;color:#154f39;">${fmt(totTabla.rem)}</td><td style="text-align:right;padding:7px 10px;color:#154f39;">${totTabla.rec-totTabla.rem>0?'+':''}${fmt(totTabla.rec-totTabla.rem)}</td><td style="text-align:right;padding:7px 10px;color:#154f39;">${pct(totTabla.rec,totTabla.rem)!=null?pct(totTabla.rec,totTabla.rem)+'%':'—'}</td><td style="text-align:center;padding:7px 10px;color:#1e3a8a;">${totRecIaas!=null?fmt(totRecIaas)+' recetas':'—'}</td><td style="text-align:center;padding:7px 10px;color:#1e3a8a;">${totRecAmb!=null?fmt(totRecAmb)+' recetas':'—'}</td></tr></tfoot></table></div>`,'');
+  const tablaHtml=card('🧾 Detalle por antibiótico'+ctx,'Suma de todas las claves (presentaciones) de cada antibiótico y vía. Se listan los que tuvieron movimiento y todos los de reserva (aunque estén en cero).',filtroGrupos+filtroSri+`<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:.74rem;min-width:1350px;"><thead><tr style="background:#154f39;">${th('Antibiótico','left')}${th('AWaRe')}${th('Grupo','left')}${th('Vía')}${th('Clave(s)','left')}${th('Recibido en almacén','right')}${th('Remitido a unidades','right')}${th('Diferencia','right')}${th('Cobertura (recibido ÷ surtido)','right')}${th('Piezas surtidas en recetas · IAAS · OOAD','right')}${th('IAAS · OOAD<br><span style="font-weight:500;font-size:.62rem;">% S · % R (antibiograma: '+_sriDesglose+')<br>y n.º de recetas</span>')}${th('Piezas surtidas en recetas · Ambulatorios','right')}${th('Ambulatorios<br><span style="font-weight:500;font-size:.62rem;">% S · % R (antibiograma: '+_sriDesglose+')<br>y n.º de recetas</span>')}</tr></thead><tbody>${tabla||'<tr><td colspan="13" style="padding:14px;color:#94a3b8;text-align:center;">Sin movimiento en el filtro seleccionado.</td></tr>'}</tbody><tfoot><tr style="border-top:2px solid #154f39;font-weight:800;"><td style="padding:7px 10px;color:#154f39;" colspan="5">Total del filtro${_abastoAwareTabla?' · '+[..._abastoAwareTabla].join(' + '):''}${_abastoGrupos?' · '+[..._abastoGrupos].join(' + '):''}</td><td style="text-align:right;padding:7px 10px;color:#154f39;">${fmt(totTabla.rec)}</td><td style="text-align:right;padding:7px 10px;color:#154f39;">${fmt(totTabla.rem)}</td><td style="text-align:right;padding:7px 10px;color:#154f39;">${totTabla.rec-totTabla.rem>0?'+':''}${fmt(totTabla.rec-totTabla.rem)}</td><td style="text-align:right;padding:7px 10px;color:#154f39;">${pct(totTabla.rec,totTabla.rem)!=null?pct(totTabla.rec,totTabla.rem)+'%':'—'}</td><td style="text-align:right;padding:7px 10px;color:#1e3a8a;">${totPzIaas!=null?fmt(totPzIaas):'—'}</td><td style="text-align:center;padding:7px 10px;color:#1e3a8a;">${totRecIaas!=null?fmt(totRecIaas)+' recetas':'—'}</td><td style="text-align:right;padding:7px 10px;color:#1e3a8a;">${totPzAmb!=null?fmt(totPzAmb):'—'}</td><td style="text-align:center;padding:7px 10px;color:#1e3a8a;">${totRecAmb!=null?fmt(totRecAmb)+' recetas':'—'}</td></tr></tfoot></table></div>`,'');
 
   // ── KPIs ──
   const kpi=(l,v,sub)=>`<div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px 16px;flex:1;min-width:170px;"><div style="font-size:.68rem;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.03em;">${l}</div><div style="font-size:1.5rem;font-weight:800;color:#154f39;margin:2px 0;">${v}</div><div style="font-size:.68rem;color:#94a3b8;">${sub}</div></div>`;
@@ -7086,7 +7097,7 @@ function renderAbastoBase(){
 
     <div style="padding-top:22px;margin-bottom:2px;font-size:.72rem;font-weight:800;color:#94a3b8;text-transform:uppercase;letter-spacing:.05em;border-bottom:1px solid #e2e8f0;padding-bottom:6px;">🧾 Detalle</div>
     <div style="padding-top:14px;">${tablaHtml}</div>
-    <div style="margin-top:12px;font-size:.66rem;color:#94a3b8;line-height:1.6;">Notas: celda vacía en el Excel = 0 (no se estima ni se inventa). "Diferencia" es recibido − remitido del período elegido; no es el inventario (el almacén puede remitir existencias de meses anteriores). Las piezas de presentaciones distintas (mg, envase) se suman tal cual, como pidió Jefatura (piezas por grupo); para comparar potencia use DDD en la pestaña principal. Columnas IAAS y Ambulatorios: arriba, % de sensibilidad (S) y resistencia (R) del antibiograma de SYRA para ese mismo antibiótico, cruzado por nombre; abajo, el número de recetas emitidas con ese antibiótico en los meses elegidos arriba (suma de sus claves, individuales y colectivas; IAAS = el hospital u OOAD que elijas, Ambulatorios = unidades de primer nivel; fuente: datos_aware.json), cruzado por clave. El número de aislamientos del antibiograma aparece al pasar el mouse. «Clave(s)» lista las claves del cuadro básico de cada antibiótico para compararlas con las recetas (la vía de administración no cambia el antibiograma, por eso una misma molécula en oral e inyectable muestra el mismo dato); «—» = el antibiótico no aparece en el antibiograma de la selección; las celdas atenuadas tienen n menor a 10 y deben leerse con cautela; el color sigue el criterio de Comparar Hospitales (rojo R ≥ 70%, amarillo R ≥ 15%, verde el resto). La clasificación AWaRe sale de Plantilla de Recetas por nombre; las claves sin ningún movimiento usan el orden del archivo (Access → Watch → Reserve).</div>
+    <div style="margin-top:12px;font-size:.66rem;color:#94a3b8;line-height:1.6;">Notas: celda vacía en el Excel = 0 (no se estima ni se inventa). "Diferencia" es recibido − remitido del período elegido; no es el inventario (el almacén puede remitir existencias de meses anteriores). Las piezas de presentaciones distintas (mg, envase) se suman tal cual, como pidió Jefatura (piezas por grupo); para comparar potencia use DDD en la pestaña principal. Columnas IAAS y Ambulatorios: arriba, % de sensibilidad (S) y resistencia (R) del antibiograma de SYRA para ese mismo antibiótico, cruzado por nombre; abajo, el número de recetas emitidas con ese antibiótico en los meses elegidos arriba (suma de sus claves, individuales y colectivas; IAAS = el hospital u OOAD que elijas, Ambulatorios = unidades de primer nivel; fuente: datos_aware.json), cruzado por clave. «Piezas surtidas en recetas» es la cantidad de piezas con estatus ATENDIDA en esas recetas (las sustituidas y negadas no se suman y se ven al pasar el mouse); como una receta puede llevar varios antibióticos y varias piezas, no es lo mismo que el número de recetas. El abasto no trae unidad, así que IAAS se muestra a nivel OOAD (los 3 hospitales sumados). El número de aislamientos del antibiograma aparece al pasar el mouse. «Clave(s)» lista las claves del cuadro básico de cada antibiótico para compararlas con las recetas (la vía de administración no cambia el antibiograma, por eso una misma molécula en oral e inyectable muestra el mismo dato); «—» = el antibiótico no aparece en el antibiograma de la selección; las celdas atenuadas tienen n menor a 10 y deben leerse con cautela; el color sigue el criterio de Comparar Hospitales (rojo R ≥ 70%, amarillo R ≥ 15%, verde el resto). La clasificación AWaRe sale de Plantilla de Recetas por nombre; las claves sin ningún movimiento usan el orden del archivo (Access → Watch → Reserve).</div>
   `;
   wireTips(inner);
 }
